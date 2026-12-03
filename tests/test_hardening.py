@@ -15,7 +15,14 @@ from frigate_tier import __main__ as ftcli
 from frigate_tier import db as ftdb
 from frigate_tier.__main__ import cli, parse_duration, parse_size
 from frigate_tier.locking import writer_lock
-from frigate_tier.mover import PART_SUFFIX, relocate, scan, select_rows
+from frigate_tier.mover import (
+    PART_SUFFIX,
+    destination_dirs,
+    relocate,
+    scan,
+    select_rows,
+    sweep_stale_parts,
+)
 from frigate_tier.safety import PathMap, SafetyRefusal, audit_roots
 
 
@@ -104,7 +111,9 @@ def test_symlink_alias_cannot_hide_overlapping_roots(tmp_path):
     assert any(f.code == "cold-under-hot" and not f.overridable for f in audit.errors)
 
 
-@pytest.mark.parametrize("location", ["source", "destination", "parent", "partial"])
+@pytest.mark.parametrize(
+    "location", ["source", "destination", "parent", "inner-parent", "partial"]
+)
 def test_segment_symlinks_cannot_escape_roots_or_alias_the_source(
     tree, tmp_path, location
 ):
@@ -113,6 +122,7 @@ def test_segment_symlinks_cannot_escape_roots_or_alias_the_source(
     source = candidate.local_path
     destination = tree.cold / source.relative_to(tree.hot)
     destination.parent.mkdir(parents=True)
+    part = destination.with_name(destination.name + PART_SUFFIX)
     original = source.read_bytes()
     outside = tmp_path / "outside.mp4"
     outside.write_bytes(original)
@@ -122,10 +132,16 @@ def test_segment_symlinks_cannot_escape_roots_or_alias_the_source(
     elif location == "destination":
         symlink(destination, source)
     elif location == "partial":
-        symlink(destination.with_name(destination.name + PART_SUFFIX), outside)
+        symlink(part, outside)
     else:
+        target = source.parent
+        if location == "inner-parent":
+            target = tree.cold / "aliased"
+            target.mkdir()
         destination.parent.rmdir()
-        symlink(destination.parent, source.parent, directory=True)
+        symlink(destination.parent, target, directory=True)
+        part.write_bytes(b"not ours to remove")
+        assert not destination_dirs([candidate], tree.hot, tree.cold)
     report = relocate(
         database, ftdb.Recordings, [candidate], tree.hot, tree.cold, PathMap()
     )
@@ -134,6 +150,35 @@ def test_segment_symlinks_cannot_escape_roots_or_alias_the_source(
     assert ftdb.Recordings.get_by_id(candidate.row_id).path == candidate.db_path
     assert source.read_bytes() == original
     assert outside.read_bytes() == original
+    if location == "partial":
+        assert part.is_symlink()
+        assert sweep_stale_parts([part.parent], older_than_seconds=0) == []
+        assert part.is_symlink()
+    if location in {"parent", "inner-parent"}:
+        assert part.read_bytes() == b"not ours to remove"
+
+
+def test_a_hardlinked_partial_is_neither_swept_nor_truncated(tree):
+    database = ftdb.open_database(tree.db_path)
+    candidate = scan(select_rows(ftdb.Recordings, str(tree.hot), limit=1), PathMap())[0]
+    source = candidate.local_path
+    original = source.read_bytes()
+    destination = tree.cold / source.relative_to(tree.hot)
+    destination.parent.mkdir(parents=True)
+    part = destination.with_name(destination.name + PART_SUFFIX)
+    os.link(source, part)
+
+    assert sweep_stale_parts([part.parent], older_than_seconds=0) == []
+    report = relocate(
+        database, ftdb.Recordings, [candidate], tree.hot, tree.cold, PathMap()
+    )
+
+    assert report.failures == 1
+    assert report.rows_updated == 0
+    assert ftdb.Recordings.get_by_id(candidate.row_id).path == candidate.db_path
+    assert source.read_bytes() == original
+    assert part.samefile(source)
+    assert not destination.exists()
 
 
 @pytest.mark.parametrize("parser", [parse_duration, parse_size])

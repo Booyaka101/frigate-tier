@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import os
 import shutil
+import stat
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -245,31 +246,19 @@ def _relocate_one(
         )
 
     part = destination.with_name(destination.name + PART_SUFFIX)
+    created_part = False
     copied_here = False
     try:
-        if path_map.from_db(new_db_path).resolve() != destination.resolve():
-            return SegmentResult(
-                candidate,
-                STATUS_OUTSIDE_ROOT,
-                destination=destination,
-                detail="destination mapping does not round-trip; source left in place",
-            )
-        if (
-            ".." in relative.parts
-            or not source.resolve().is_relative_to(source_root.resolve())
-            or not destination.parent.resolve().is_relative_to(dest_root.resolve())
+        if not _unaliased(source_root, relative) or not _unaliased(
+            dest_root, relative.parent
         ):
             return SegmentResult(
                 candidate,
                 STATUS_OUTSIDE_ROOT,
                 destination=destination,
-                detail="a segment path escapes its storage root; source left in place",
+                detail="segment path escapes or aliases its root; source left in place",
             )
-        if (
-            destination.is_symlink()
-            or part.is_symlink()
-            or source.resolve() == destination.resolve()
-        ):
+        if destination.is_symlink() or source.resolve() == destination.resolve():
             return SegmentResult(
                 candidate,
                 STATUS_COLLISION,
@@ -279,20 +268,52 @@ def _relocate_one(
                     "source left in place"
                 ),
             )
-        if destination.exists():
-            if not _same_bytes(source, destination):
+        try:
+            round_trips = (
+                path_map.from_db(new_db_path).resolve() == destination.resolve()
+            )
+        except RuntimeError:  # Python <3.13 raises this for a symlink loop.
+            round_trips = False
+        if not round_trips:
+            return SegmentResult(
+                candidate,
+                STATUS_OUTSIDE_ROOT,
+                destination=destination,
+                detail="destination mapping does not round-trip; source left in place",
+            )
+        if not stat.S_ISREG(source.stat().st_mode):
+            return SegmentResult(
+                candidate,
+                STATUS_ERROR,
+                detail=f"source is not a regular file: {source}",
+            )
+        if (info := _lstat_if_present(destination)) is not None:
+            if not stat.S_ISREG(info.st_mode) or not _same_bytes(source, destination):
                 return SegmentResult(
                     candidate,
                     STATUS_COLLISION,
                     destination=destination,
-                    detail=f"{destination} already exists with different contents",
+                    detail=f"{destination} is not an identical regular file",
                 )
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            digest = _copy_and_digest(source, part, limiter)
+            if (info := _lstat_if_present(part)) is not None:
+                if not _single_link_file(info):
+                    return SegmentResult(
+                        candidate,
+                        STATUS_COLLISION,
+                        destination=destination,
+                        detail=f"refusing unsafe partial: {part}",
+                    )
+                part.unlink()
+            # Never truncate an existing name, even if it appeared after the check.
+            with part.open("xb") as sink:
+                created_part = True
+                digest = _digest(source, sink, limiter)
+                sink.flush()
+                os.fsync(sink.fileno())
             landed = _digest(part)
             if landed != digest:
-                _discard(part)
                 return SegmentResult(
                     candidate,
                     STATUS_VERIFY_FAILED,
@@ -304,8 +325,9 @@ def _relocate_one(
                     ),
                 )
             os.replace(part, destination)
-            _fsync_dir(destination.parent)
+            created_part = False
             copied_here = True
+            _fsync_dir(destination.parent)
 
         result = SegmentResult(
             candidate,
@@ -360,7 +382,6 @@ def _relocate_one(
     except OSError as exc:
         # A full disk, an unreadable file or a dropped mount should cost one
         # segment, not the rest of the run.
-        _discard(part)
         if copied_here:
             _discard(destination)
         return SegmentResult(
@@ -370,12 +391,12 @@ def _relocate_one(
             detail=f"{exc}; source left in place",
         )
     except BaseException:
-        _discard(part)
         if copied_here:
             _discard(destination)
         raise
     finally:
-        _discard(part)
+        if created_part:
+            _discard(part)
 
 
 def _discard(path: Path) -> None:
@@ -434,14 +455,15 @@ def _digest(
     return _Fingerprint(size, digest.hexdigest())
 
 
-def _copy_and_digest(
-    source: Path, destination: Path, limiter: RateLimiter | None = None
-) -> _Fingerprint:
-    with open(destination, "wb") as sink:
-        fingerprint = _digest(source, sink, limiter)
-        sink.flush()
-        os.fsync(sink.fileno())
-    return fingerprint
+def _lstat_if_present(path: Path) -> os.stat_result | None:
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _single_link_file(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
 
 
 def _same_bytes(left: Path, right: Path) -> bool:
@@ -559,8 +581,8 @@ def sweep_stale_parts(
     mid-copy is still hot, so the run that retries it comes back to the same
     directory.
 
-    The age guard keeps a second frigate-tier running against the same cold tier
-    from deleting a copy that is still in flight.
+    The age guard avoids sweeping recent leftovers unrelated to the segment
+    about to be retried. Writer exclusion is handled by the database sidecar.
     """
     removed: list[Path] = []
     cutoff = time.time() - older_than_seconds
@@ -571,7 +593,8 @@ def sweep_stale_parts(
             continue
         for part in parts:
             try:
-                if part.stat().st_mtime < cutoff:
+                info = part.lstat()
+                if _single_link_file(info) and info.st_mtime < cutoff:
                     part.unlink()
                     removed.append(part)
             except OSError:
@@ -585,12 +608,25 @@ def destination_dirs(
     """Where this run will write, without doing any work yet."""
     dirs: set[Path] = set()
     for candidate in candidates:
+        if not candidate.exists:
+            continue
         try:
             relative = candidate.local_path.relative_to(source_root)
         except ValueError:
             continue
-        dirs.add((dest_root / relative).parent)
+        if _unaliased(source_root, relative) and _unaliased(dest_root, relative.parent):
+            dirs.add((dest_root / relative).parent)
     return dirs
+
+
+def _unaliased(root: Path, relative: Path) -> bool:
+    """Allow an aliased mount root, but no aliases within its segment tree."""
+    if ".." in relative.parts:
+        return False
+    try:
+        return (root / relative).resolve() == root.resolve() / relative
+    except (OSError, RuntimeError):
+        return False
 
 
 def _busy(exc: OperationalError) -> Exception:

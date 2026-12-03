@@ -2,8 +2,8 @@
 # SIGKILL a move in flight, then prove no segment was lost and the run resumes.
 #
 # SIGKILL is the worst case on purpose: no handler runs, no cleanup happens, the
-# process simply stops between a copy and its commit. Frigate's own crash, an
-# OOM kill or the host losing power all land in the same place.
+# process can stop at any point without running cleanup. This tests process
+# interruption, not filesystem durability after host power loss.
 set -eu
 
 WORK="${WORK:-/work}"

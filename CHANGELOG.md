@@ -13,8 +13,9 @@ All notable changes to this project are documented here. The format follows
   potentially losing the segment if the source had already been removed.
 - Close the commit-boundary interruption window by retaining verified copies after
   attempting a database update, including when the commit outcome is uncertain.
-- Resolve aliases when auditing roots and reject segment paths that escape their
-  roots or use symlink destinations or temporary files.
+- Resolve aliases when auditing roots and reject segment paths that escape or
+  alias locations within their storage trees. Never truncate a pre-existing
+  partial file or sweep symlinked or hard-linked partials.
 - Reject nonpositive `--limit` values, overflowing durations/sizes, invalid verify
   tolerances, and ambiguous path mappings. Preserve `/` when mapping a database root.
 - Refuse per-segment destination mappings that resolve back to a different local

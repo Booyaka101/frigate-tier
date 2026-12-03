@@ -355,7 +355,8 @@ job, and it keeps working across the move because `cleanup.py` unlinks by stored
 - Moving across filesystems is a full copy. A large first run is bounded by your NAS write speed,
   not by the tool. `--bandwidth-limit` makes that deliberate rather than accidental.
 - A `SIGKILL` in the middle of a copy leaves one `<segment>.frigate-tier.part` on the cold tier.
-  The next run over that segment overwrites it, and part files older than an hour are swept from
+  The next run over that segment replaces it, and regular, single-link part files older than
+  an hour are swept from
   the directories a move is about to write into. That is deliberately not a walk of the whole cold
   tier, so a part orphaned somewhere the tool no longer visits needs
   `find <cold> -name '*.frigate-tier.part' -delete`. Nothing ever reads one.
