@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-03
 
 ### Fixed
 
@@ -94,5 +94,6 @@ First release.
   rebuilds Frigate's own concat playlist from the post-move rows and runs ffmpeg over it, so
   playback across both tiers is proved rather than asserted.
 
+[1.2.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.0.0

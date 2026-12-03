@@ -241,7 +241,7 @@ services:
       - /mnt/nas/frigate/recordings:/media/archive/recordings
 
   frigate-tier:
-    image: ghcr.io/booyaka101/frigate-tier:1.1.0
+    image: ghcr.io/booyaka101/frigate-tier:1.2.0
     restart: unless-stopped
     environment:
       FRIGATE_TIER_COLD: /mnt/archive/recordings
@@ -293,7 +293,7 @@ quoted spaces. Use explicit container CLI arguments for mappings containing spac
 Passing arguments to the container skips the loop and runs the CLI once:
 
 ```bash
-docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:1.1.0 --help
+docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:1.2.0 --help
 ```
 
 ## What one segment actually does
