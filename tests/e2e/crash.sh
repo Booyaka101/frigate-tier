@@ -2,8 +2,8 @@
 # SIGKILL a move in flight, then prove no segment was lost and the run resumes.
 #
 # SIGKILL is the worst case on purpose: no handler runs, no cleanup happens, the
-# process simply stops between a copy and its commit. Frigate's own crash, an
-# OOM kill or the host losing power all land in the same place.
+# process can stop at any point without running cleanup. This tests process
+# interruption, not filesystem durability after host power loss.
 set -eu
 
 WORK="${WORK:-/work}"
@@ -34,14 +34,20 @@ frigate-tier move --db "$DB" --hot "$HOT" --cold "$COLD" \
     --older-than 3d $MAP --commit --bandwidth-limit 8M --progress-every 5 &
 MOVER=$!
 sleep 4
-kill -9 "$MOVER" 2>/dev/null || true
-wait "$MOVER" 2>/dev/null || true
+kill -9 "$MOVER"
+status=0
+wait "$MOVER" 2>/dev/null || status=$?
+test "$status" -eq 137 || { echo "FAIL: mover did not exit by SIGKILL ($status)"; exit 1; }
 echo "killed pid $MOVER"
 
 step "3. state right after the kill"
 python "$SRC/tests/e2e/tiers.py" "$DB"
 echo "part files left   : $(find "$COLD" -name '*.frigate-tier.part' 2>/dev/null | wc -l)"
-echo "files on cold     : $(find "$COLD" -name '*.mp4' | wc -l)"
+hot_files=$(find "$HOT" -name '*.mp4' | wc -l)
+cold_files=$(find "$COLD" -name '*.mp4' | wc -l)
+echo "files on cold     : $cold_files"
+test "$hot_files" -gt 0 && test "$cold_files" -gt 0 || {
+    echo "FAIL: interruption did not leave recordings on both tiers"; exit 1; }
 
 step "4. no row points at a missing file, and no segment was lost"
 python "$SRC/tests/e2e/checkdb.py" "$DB" "$COLD=/media/archive/recordings"
