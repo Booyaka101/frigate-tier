@@ -197,7 +197,46 @@ gigabytes across the same link the cameras write over, and this is the knob that
 the way.
 
 `--limit N` stops after N segments per media type, which is the easy way to try a real move on
-ten files first. N must be positive; omitting the flag is the only way to request no limit.
+ten files first. N must be positive; omitting the flag is the only way to request no limit. When
+pinning is active, `--limit` counts only movable (unpinned) segments and `--until-free` never
+evicts pinned segments.
+
+### Pinning alerts, detections, retained events, and per-camera ages
+
+To move bulky 24/7 continuous footage to slow storage quickly while keeping high-value clips on
+fast SSD, `plan` and `move` inspect Frigate's `reviewsegment` and `event` tables read-only:
+
+```bash
+frigate-tier move --db /config/frigate.db \
+    --hot /media/frigate/recordings --cold /mnt/nas/frigate/recordings \
+    --older-than 1d --alerts-older-than 14d --keep-retained \
+    --camera-older-than front_door=3d \
+    --db-path-prefix /mnt/nas/frigate/recordings=/media/archive/recordings \
+    --commit
+```
+
+- `--keep-alerts` pins segments overlapping `reviewsegment` rows with `severity = 'alert'`
+  indefinitely. Mutually exclusive with `--alerts-older-than`.
+- `--keep-detections` pins segments overlapping both `alert` and `detection` review segments
+  indefinitely. Mutually exclusive with `--detections-older-than` and `--alerts-older-than`.
+- `--keep-retained` pins segments overlapping `event` rows with `retain_indefinitely = 1`
+  indefinitely.
+- `--alerts-older-than DURATION` and `--detections-older-than DURATION` hold matching clips on the
+  hot tier until they pass that age (always taking the longer of the camera's base age and the
+  review age; `--detections-older-than` protects alerts for at least the same duration).
+- `--pad-seconds FLOAT` (default `10`) expands each review or event interval on both sides when
+  checking overlap, so adjacent boundary segments stay hot too. Ongoing rows (`end_time IS NULL`)
+  stay pinned automatically.
+- `--camera-older-than CAMERA=DURATION` (repeatable) overrides `--older-than` for a specific
+  camera. Duplicate overrides for the same camera are rejected with exit code 2.
+- `--media previews` and `--media all` honor the same timestamp overlap windows on preview clips.
+- On older Frigate 0.13 databases without `reviewsegment`, `--keep-detections` and
+  `--detections-older-than` fall back to `recordings.objects > 0`, while alert or retained pinning
+  exits 1 cleanly rather than silently moving protected footage.
+
+When pinning is active, `plan` and `move` print a `pinned:` breakdown by reason (`alert`,
+`detection`, `retained`, `ongoing`), and `--json` reports include
+`"pinned": {"segments": N, "bytes": B, "by_reason": {...}}`.
 
 ### Choosing which media
 
@@ -241,7 +280,7 @@ services:
       - /mnt/nas/frigate/recordings:/media/archive/recordings
 
   frigate-tier:
-    image: ghcr.io/booyaka101/frigate-tier:1.2.0
+    image: ghcr.io/booyaka101/frigate-tier:1.3.0
     restart: unless-stopped
     environment:
       FRIGATE_TIER_COLD: /mnt/archive/recordings
@@ -274,8 +313,15 @@ the prefix and set `FRIGATE_TIER_I_KNOW=1` instead.
 | `FRIGATE_TIER_PREVIEW_COLD`     | unset                                  |
 | `FRIGATE_TIER_UNTIL_FREE`       | unset                                  |
 | `FRIGATE_TIER_MIN_FREE_ON_COLD` | unset                                  |
-| `FRIGATE_TIER_BANDWIDTH_LIMIT`  | unset                                  |
-| `FRIGATE_TIER_VERIFY`           | `0`                                    |
+| `FRIGATE_TIER_BANDWIDTH_LIMIT`        | unset                                  |
+| `FRIGATE_TIER_KEEP_ALERTS`            | `0`                                    |
+| `FRIGATE_TIER_KEEP_DETECTIONS`        | `0`                                    |
+| `FRIGATE_TIER_KEEP_RETAINED`          | `0`                                    |
+| `FRIGATE_TIER_ALERTS_OLDER_THAN`      | unset                                  |
+| `FRIGATE_TIER_DETECTIONS_OLDER_THAN`  | unset                                  |
+| `FRIGATE_TIER_PAD_SECONDS`            | unset (CLI default `10`)               |
+| `FRIGATE_TIER_CAMERA_OLDER_THAN`      | unset, whitespace-separated `cam=dur`  |
+| `FRIGATE_TIER_VERIFY`                 | `0`                                    |
 | `FRIGATE_TIER_SYNC_REPORT`      | `0`                                    |
 | `FRIGATE_TIER_DRY_RUN`          | `0`                                    |
 | `FRIGATE_TIER_I_KNOW`           | `0`                                    |
@@ -293,7 +339,7 @@ quoted spaces. Use explicit container CLI arguments for mappings containing spac
 Passing arguments to the container skips the loop and runs the CLI once:
 
 ```bash
-docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:1.2.0 --help
+docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:1.3.0 --help
 ```
 
 ## What one segment actually does
