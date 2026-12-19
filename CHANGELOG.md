@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-19
+
+### Added
+
+- Alert, detection, and retained-event pinning on `plan` and `move` via read-only
+  reads of Frigate's `reviewsegment` and `event` tables (`--keep-alerts`,
+  `--keep-detections`, `--keep-retained`, `--alerts-older-than`,
+  `--detections-older-than`, and `--pad-seconds`, default 10s). Ongoing review
+  segments and retained events (`end_time IS NULL`) stay pinned automatically, and
+  pinning applies to both recordings and preview clips before `--until-free` and
+  `--limit` trimming.
+- Per-camera age overrides via repeatable `--camera-older-than CAMERA=DURATION`
+  rules on `plan` and `move` (duplicate overrides for the same camera are rejected
+  with exit code 2).
+- Pinned segment and byte summaries broken down by reason (`alert`, `detection`,
+  `retained`, `ongoing`) in `plan` and `move` human output (when pinning is active)
+  and under `"pinned"` in `--json` output while preserving all existing JSON keys.
+- Frigate 0.13 compatibility: `open_database` does not require `reviewsegment` or
+  `event` tables; `--keep-detections` and `--detections-older-than` fall back to
+  `recordings.objects > 0` when `reviewsegment` is absent, while alert and retained
+  pinning fail cleanly with exit code 1 when their required table or column is absent.
+- Docker entrypoint environment variables: `FRIGATE_TIER_KEEP_ALERTS`,
+  `FRIGATE_TIER_KEEP_DETECTIONS`, `FRIGATE_TIER_KEEP_RETAINED`,
+  `FRIGATE_TIER_ALERTS_OLDER_THAN`, `FRIGATE_TIER_DETECTIONS_OLDER_THAN`,
+  `FRIGATE_TIER_PAD_SECONDS`, and `FRIGATE_TIER_CAMERA_OLDER_THAN`.
+- Optional `reviewsegment` and `event` generation in `frigate_tier.fixture`
+  (`--with-policy-samples`), plus unit, CLI, schema-compatibility, and interleaved
+  hot/cold ffmpeg concat playback tests.
+
 ## [1.2.0] - 2026-12-03
 
 ### Fixed
@@ -95,6 +124,7 @@ First release.
   rebuilds Frigate's own concat playlist from the post-move rows and runs ffmpeg over it, so
   playback across both tiers is proved rather than asserted.
 
+[1.3.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.0.0

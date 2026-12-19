@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from peewee import (
+    BooleanField,
     CharField,
     DatabaseError,
     DateTimeField,
@@ -68,7 +69,48 @@ class Previews(_BaseModel):
         table_name = "previews"
 
 
+class ReviewSegment(_BaseModel):
+    """Read-only mirror of Frigate's reviewsegment table (Frigate 0.14+)."""
+
+    id = CharField(null=False, primary_key=True, max_length=30)
+    camera = CharField(index=True, max_length=20)
+    start_time = DateTimeField()
+    end_time = DateTimeField(null=True)
+    severity = CharField(max_length=30)
+    has_been_reviewed = BooleanField(default=False)
+
+    class Meta:
+        table_name = "reviewsegment"
+
+
+class Event(_BaseModel):
+    """Read-only mirror of Frigate's event table."""
+
+    id = CharField(null=False, primary_key=True, max_length=30)
+    camera = CharField(index=True, max_length=20)
+    start_time = DateTimeField()
+    end_time = DateTimeField(null=True)
+    has_clip = BooleanField(default=True)
+    retain_indefinitely = BooleanField(default=False)
+
+    class Meta:
+        table_name = "event"
+
+
 MEDIA_MODELS = {"recordings": Recordings, "previews": Previews}
+POLICY_TABLES = ("reviewsegment", "event")
+
+
+def available_policy_tables(db: SqliteDatabase) -> dict[str, bool]:
+    """Report which optional Frigate policy tables exist in ``db``."""
+    return {name: db.table_exists(name) for name in POLICY_TABLES}
+
+
+def table_columns(db: SqliteDatabase, table_name: str) -> set[str]:
+    """Column names present on ``table_name`` in ``db``."""
+    if not db.table_exists(table_name):
+        return set()
+    return {col.name for col in db.get_columns(table_name)}
 
 
 def model_for(media: str) -> type[Model]:

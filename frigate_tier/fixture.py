@@ -16,6 +16,7 @@ import shutil
 import string
 import subprocess
 import sys
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +66,8 @@ class Fixture:
     preview_cold: Path
     recordings: list[dict] = field(default_factory=list)
     previews: list[dict] = field(default_factory=list)
+    review_segments: list[dict] = field(default_factory=list)
+    events: list[dict] = field(default_factory=list)
 
     @property
     def total_bytes(self) -> int:
@@ -123,6 +126,10 @@ def build(
     profile: Profile = SMALL,
     ffmpeg: str = "ffmpeg",
     workers: int = 8,
+    include_policy_tables: bool = True,
+    review_segments: Sequence[dict] | None = None,
+    events: Sequence[dict] | None = None,
+    with_policy_samples: bool = False,
 ) -> Fixture:
     """Write the media tree, then a database whose rows point at it."""
     binary = ffmpeg_path(ffmpeg)
@@ -203,17 +210,87 @@ def build(
     for record in fixture.previews:
         record["bytes"] = record["path"].stat().st_size
 
-    _write_database(fixture)
+    if review_segments is not None:
+        fixture.review_segments.extend(dict(item) for item in review_segments)
+    if events is not None:
+        fixture.events.extend(dict(item) for item in events)
+    if with_policy_samples:
+        sample_reviews, sample_events = _sample_policy_rows(fixture.recordings)
+        fixture.review_segments.extend(sample_reviews)
+        fixture.events.extend(sample_events)
+
+    _write_database(fixture, include_policy_tables=include_policy_tables)
     return fixture
 
 
-def _write_database(fixture: Fixture) -> None:
+def _sample_policy_rows(recordings: Sequence[dict]) -> tuple[list[dict], list[dict]]:
+    """Sample alert, detection, ongoing, and retained rows aligned to recordings."""
+    if not recordings:
+        return [], []
+    by_camera: dict[str, list[dict]] = {}
+    for rec in recordings:
+        by_camera.setdefault(rec["camera"], []).append(rec)
+
+    reviews: list[dict] = []
+    events: list[dict] = []
+    for camera, recs in sorted(by_camera.items()):
+        ordered = sorted(recs, key=lambda r: r["start_time"])
+        if len(ordered) >= 3:
+            mid = ordered[2]
+            reviews.append(
+                {
+                    "camera": camera,
+                    "start_time": mid["start_time"] + 2.0,
+                    "end_time": mid["end_time"] - 2.0,
+                    "severity": "alert",
+                    "has_been_reviewed": False,
+                }
+            )
+        if len(ordered) >= 6:
+            det = ordered[5]
+            reviews.append(
+                {
+                    "camera": camera,
+                    "start_time": det["start_time"] + 1.0,
+                    "end_time": det["end_time"] - 1.0,
+                    "severity": "detection",
+                    "has_been_reviewed": True,
+                }
+            )
+        if len(ordered) >= 8:
+            ret = ordered[7]
+            events.append(
+                {
+                    "camera": camera,
+                    "start_time": ret["start_time"],
+                    "end_time": ret["end_time"],
+                    "has_clip": True,
+                    "retain_indefinitely": True,
+                }
+            )
+        latest = ordered[-1]
+        reviews.append(
+            {
+                "camera": camera,
+                "start_time": latest["start_time"],
+                "end_time": None,
+                "severity": "alert",
+                "has_been_reviewed": False,
+            }
+        )
+    return reviews, events
+
+
+def _write_database(fixture: Fixture, *, include_policy_tables: bool = True) -> None:
     database = ftdb.database
     if not database.is_closed():
         database.close()
     database.init(str(fixture.db_path), pragmas=ftdb.PRAGMAS)
     database.connect(reuse_if_open=True)
-    database.create_tables([ftdb.Recordings, ftdb.Previews])
+    tables = [ftdb.Recordings, ftdb.Previews]
+    if include_policy_tables or fixture.review_segments or fixture.events:
+        tables.extend([ftdb.ReviewSegment, ftdb.Event])
+    database.create_tables(tables)
     with database.atomic():
         for record in fixture.recordings:
             ftdb.Recordings.create(
@@ -239,6 +316,24 @@ def _write_database(fixture: Fixture) -> None:
                 end_time=record["end_time"],
                 duration=record["duration"],
             )
+        for item in fixture.review_segments:
+            ftdb.ReviewSegment.create(
+                id=item.get("id") or _rand_id(item["start_time"]),
+                camera=item["camera"],
+                start_time=item["start_time"],
+                end_time=item.get("end_time"),
+                severity=item.get("severity", "alert"),
+                has_been_reviewed=item.get("has_been_reviewed", False),
+            )
+        for item in fixture.events:
+            ftdb.Event.create(
+                id=item.get("id") or _rand_id(item["start_time"]),
+                camera=item["camera"],
+                start_time=item["start_time"],
+                end_time=item.get("end_time"),
+                has_clip=item.get("has_clip", True),
+                retain_indefinitely=item.get("retain_indefinitely", False),
+            )
     database.close()
 
 
@@ -263,6 +358,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--per-day", type=int, default=SEGMENTS_PER_DAY)
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument(
+        "--with-policy-samples",
+        action="store_true",
+        help="populate sample reviewsegment and retained event rows",
+    )
     args = parser.parse_args(argv)
 
     if args.root.exists() and any(args.root.iterdir()):
@@ -277,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
             profile=PROFILES[args.profile],
             ffmpeg=args.ffmpeg,
             workers=args.workers,
+            with_policy_samples=args.with_policy_samples,
         )
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)

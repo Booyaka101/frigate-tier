@@ -117,3 +117,32 @@ def test_explicit_arguments_bypass_the_loop(run_entrypoint):
     result, calls = run_entrypoint(["--help"], FRIGATE_TIER_COLD="")
     assert result.returncode == 0
     assert calls == [["--help"]]
+
+
+def test_runner_maps_policy_and_camera_env_vars(run_entrypoint):
+    result, calls = run_entrypoint(
+        FRIGATE_TIER_KEEP_ALERTS="1",
+        FRIGATE_TIER_KEEP_DETECTIONS="1",
+        FRIGATE_TIER_KEEP_RETAINED="1",
+        FRIGATE_TIER_ALERTS_OLDER_THAN="14d",
+        FRIGATE_TIER_DETECTIONS_OLDER_THAN="7d",
+        FRIGATE_TIER_PAD_SECONDS="15",
+        FRIGATE_TIER_CAMERA_OLDER_THAN="front_door=3d driveway=12h",
+        FRIGATE_TIER_VERIFY="1",
+    )
+    assert result.returncode == 0, result.stderr
+    assert [call[0] for call in calls] == ["move", "verify"]
+    move = calls[0]
+    assert "--keep-alerts" in move
+    assert "--keep-detections" in move
+    assert "--keep-retained" in move
+    assert move[move.index("--alerts-older-than") + 1] == "14d"
+    assert move[move.index("--detections-older-than") + 1] == "7d"
+    assert move[move.index("--pad-seconds") + 1] == "15"
+    pairs = [
+        move[i + 1] for i, token in enumerate(move) if token == "--camera-older-than"
+    ]
+    assert pairs == ["front_door=3d", "driveway=12h"]
+    # Policy flags apply only to move, never to follow-up verify calls.
+    assert "--keep-alerts" not in calls[1]
+    assert "--camera-older-than" not in calls[1]
