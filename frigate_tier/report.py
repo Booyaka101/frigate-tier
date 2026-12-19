@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .mover import STATUS_MISSING, Candidate, RelocationReport, SegmentResult
+from .policy import REASON_ORDER, PinnedSummary
 
 # Frigate reports storage in binary megabytes but labels them MB (see
 # frigate/record/maintainer.py); this matches so the two agree.
@@ -109,6 +110,19 @@ def move_summary(report: RelocationReport) -> str:
         f"moved {report.moved} segments, {human_bytes(report.bytes_moved)}, "
         f"{report.failures} failures, {report.rows_updated} rows updated"
     )
+
+
+def pinned_summary_line(pinned: PinnedSummary) -> str:
+    base = f"pinned: {pinned.segments} segments ({human_bytes(pinned.bytes)})"
+    parts = [
+        f"{reason}: {pinned.by_reason[reason].segments} "
+        f"({human_bytes(pinned.by_reason[reason].bytes)})"
+        for reason in REASON_ORDER
+        if reason in pinned.by_reason and pinned.by_reason[reason].segments > 0
+    ]
+    if not parts:
+        return base
+    return f"{base} - {', '.join(parts)}"
 
 
 def failure_lines(report: RelocationReport, limit: int = 20) -> list[str]:

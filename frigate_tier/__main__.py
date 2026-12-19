@@ -39,6 +39,13 @@ from .mover import (
     total_bytes,
     trim_to_free_target,
 )
+from .policy import (
+    PinnedSummary,
+    PolicyError,
+    TierPolicy,
+    evaluate_policy,
+    validate_policy_tables,
+)
 from .report import (
     VerifyProblem,
     candidates_payload,
@@ -47,6 +54,7 @@ from .report import (
     missing_note,
     move_payload,
     move_summary,
+    pinned_summary_line,
     plan_table,
     verify_lines,
 )
@@ -126,10 +134,71 @@ def _bytes_only(flag: str, text: str) -> float:
     return value
 
 
-def _tolerance(ctx, param, value):
+def _nonnegative_float(ctx, param, value):
     if not math.isfinite(value) or value < 0:
         raise click.BadParameter("must be finite and nonnegative", ctx=ctx, param=param)
     return value
+
+
+def parse_camera_older_than(specs) -> dict[str, float]:
+    """Parse repeatable CAMERA=DURATION overrides into {camera: seconds}."""
+    overrides: dict[str, float] = {}
+    for spec in specs or ():
+        camera, sep, duration_text = spec.partition("=")
+        camera = camera.strip()
+        if not sep or not camera or not duration_text.strip():
+            raise click.BadParameter(
+                f"bad --camera-older-than {spec!r}, expected CAMERA=DURATION "
+                "(for example front_door=3d)"
+            )
+        if camera in overrides:
+            raise click.BadParameter(
+                f"duplicate --camera-older-than for camera {camera!r}"
+            )
+        overrides[camera] = parse_duration(duration_text)
+    return overrides
+
+
+def _build_policy(
+    *,
+    older_than_seconds: float | None,
+    keep_alerts: bool,
+    keep_detections: bool,
+    keep_retained: bool,
+    alerts_older_than: str | None,
+    detections_older_than: str | None,
+    pad_seconds: float,
+    camera_older_than,
+) -> TierPolicy:
+    if keep_alerts and alerts_older_than is not None:
+        raise click.UsageError(
+            "--keep-alerts and --alerts-older-than are mutually exclusive."
+        )
+    if keep_detections and detections_older_than is not None:
+        raise click.UsageError(
+            "--keep-detections and --detections-older-than are mutually exclusive."
+        )
+    if keep_detections and alerts_older_than is not None:
+        raise click.UsageError(
+            "--keep-detections already pins alerts indefinitely and cannot be "
+            "combined with --alerts-older-than."
+        )
+    return TierPolicy(
+        older_than=older_than_seconds,
+        camera_older_than=parse_camera_older_than(camera_older_than),
+        keep_alerts=keep_alerts,
+        keep_detections=keep_detections,
+        keep_retained=keep_retained,
+        alerts_older_than=(
+            parse_duration(alerts_older_than) if alerts_older_than is not None else None
+        ),
+        detections_older_than=(
+            parse_duration(detections_older_than)
+            if detections_older_than is not None
+            else None
+        ),
+        pad_seconds=pad_seconds,
+    )
 
 
 def _resolve_size(spec: tuple[str, float], root: Path) -> int:
@@ -245,7 +314,12 @@ def cli() -> None:
 
 
 def relocation_options(
-    *, older_than_required: bool, writes: bool, free_space: bool, bandwidth: bool
+    *,
+    older_than_required: bool,
+    writes: bool,
+    free_space: bool,
+    bandwidth: bool,
+    policy: bool = False,
 ):
     """The --hot/--cold/--older-than trio, plus whichever knobs the verb supports."""
 
@@ -276,6 +350,72 @@ def relocation_options(
             ),
         ),
     ]
+    if policy:
+        options += [
+            click.option(
+                "--keep-alerts",
+                is_flag=True,
+                help=(
+                    "Keep segments overlapping Frigate alert review segments on "
+                    "the hot tier indefinitely."
+                ),
+            ),
+            click.option(
+                "--keep-detections",
+                is_flag=True,
+                help=(
+                    "Keep segments overlapping Frigate alert or detection review "
+                    "segments on the hot tier indefinitely."
+                ),
+            ),
+            click.option(
+                "--keep-retained",
+                is_flag=True,
+                help=(
+                    "Keep segments overlapping retained Frigate events "
+                    "(retain_indefinitely=1) on the hot tier indefinitely."
+                ),
+            ),
+            click.option(
+                "--alerts-older-than",
+                default=None,
+                metavar="DURATION",
+                help=(
+                    "Keep alert-overlapping segments on the hot tier until they "
+                    "are older than this, for example 14d."
+                ),
+            ),
+            click.option(
+                "--detections-older-than",
+                default=None,
+                metavar="DURATION",
+                help=(
+                    "Keep detection-overlapping (and alert-overlapping) segments "
+                    "on the hot tier until they are older than this, for example 7d."
+                ),
+            ),
+            click.option(
+                "--pad-seconds",
+                type=float,
+                callback=_nonnegative_float,
+                default=10.0,
+                show_default=True,
+                help=(
+                    "Seconds to pad around each review segment or retained event "
+                    "when checking segment overlap."
+                ),
+            ),
+            click.option(
+                "--camera-older-than",
+                "camera_older_than",
+                multiple=True,
+                metavar="CAMERA=DURATION",
+                help=(
+                    "Override --older-than for one camera, for example "
+                    "front_door=3d. Repeatable."
+                ),
+            ),
+        ]
     if free_space:
         options += [
             click.option(
@@ -335,7 +475,11 @@ def relocation_options(
 @cli.command()
 @common_options
 @relocation_options(
-    older_than_required=True, writes=False, free_space=True, bandwidth=False
+    older_than_required=True,
+    writes=False,
+    free_space=True,
+    bandwidth=False,
+    policy=True,
 )
 def plan(**options):
     """Show what would move, without touching anything."""
@@ -347,7 +491,11 @@ def plan(**options):
 @cli.command()
 @common_options
 @relocation_options(
-    older_than_required=True, writes=True, free_space=True, bandwidth=True
+    older_than_required=True,
+    writes=True,
+    free_space=True,
+    bandwidth=True,
+    policy=True,
 )
 def move(**options):
     """Move segments from the hot tier to the cold tier."""
@@ -410,9 +558,41 @@ def _relocation(
     until_free=None,
     min_free_on_cold=None,
     bandwidth_limit=None,
+    keep_alerts=False,
+    keep_detections=False,
+    keep_retained=False,
+    alerts_older_than=None,
+    detections_older_than=None,
+    pad_seconds=10.0,
+    camera_older_than=(),
 ):
     path_map = _path_map(prefixes)
     passes = _plan_passes(media, hot, cold, preview_hot, preview_cold)
+
+    now = time.time()
+    older_than_seconds = parse_duration(older_than) if older_than else None
+    before = now - older_than_seconds if older_than_seconds is not None else None
+    policy = (
+        TierPolicy()
+        if restore
+        else _build_policy(
+            older_than_seconds=older_than_seconds,
+            keep_alerts=keep_alerts,
+            keep_detections=keep_detections,
+            keep_retained=keep_retained,
+            alerts_older_than=alerts_older_than,
+            detections_older_than=detections_older_than,
+            pad_seconds=pad_seconds,
+            camera_older_than=camera_older_than,
+        )
+    )
+    free_target = _size_spec("--until-free", until_free)
+    cold_floor = _size_spec("--min-free-on-cold", min_free_on_cold)
+    limiter = (
+        RateLimiter(_bytes_only("--bandwidth-limit", bandwidth_limit))
+        if bandwidth_limit
+        else None
+    )
 
     # Audit every pass before touching anything, so --media all cannot half-run.
     findings = [
@@ -430,15 +610,6 @@ def _relocation(
     elif findings:
         _echo_findings(findings, refuse=False)
 
-    before = time.time() - parse_duration(older_than) if older_than else None
-    free_target = _size_spec("--until-free", until_free)
-    cold_floor = _size_spec("--min-free-on-cold", min_free_on_cold)
-    limiter = (
-        RateLimiter(_bytes_only("--bandwidth-limit", bandwidth_limit))
-        if bandwidth_limit
-        else None
-    )
-
     resources = ExitStack()
     payloads: list[dict] = []
     worst = EXIT_OK
@@ -449,12 +620,16 @@ def _relocation(
             resources.enter_context(writer_lock(db_path))
         database = _open(db_path, read_only=not commit)
         resources.callback(close_database)
+        if not restore and policy.uses_pinning:
+            validate_policy_tables(database, policy)
         for job in passes:
             code, payload = _one_pass(
                 database,
                 job,
                 path_map,
                 before=before,
+                now=now,
+                policy=policy,
                 cameras=cameras,
                 limit=limit,
                 commit=commit,
@@ -469,7 +644,7 @@ def _relocation(
             )
             payloads.append(payload)
             worst = max(worst, code)
-    except DatabaseBusy as exc:
+    except (DatabaseBusy, PolicyError) as exc:
         _fail(str(exc))
     except KeyboardInterrupt:
         click.echo("\ninterrupted.", err=True)
@@ -499,6 +674,8 @@ def _one_pass(
     path_map: PathMap,
     *,
     before,
+    now: float,
+    policy: TierPolicy,
     cameras,
     limit,
     commit,
@@ -518,10 +695,44 @@ def _one_pass(
     if labelled and not as_json:
         click.echo(f"== {job.media} ==")
 
-    candidates = scan(
-        select_rows(model, db_root, before=before, cameras=cameras, limit=limit),
-        path_map,
+    policy_active = not restore and policy.active
+    sql_before = (
+        policy.sql_before(now, cameras)
+        if not restore and policy.has_age_overrides
+        else before
     )
+    rows = select_rows(
+        model,
+        db_root,
+        before=sql_before,
+        cameras=cameras,
+        limit=None if policy_active else limit,
+    )
+    if not restore and policy.has_age_overrides:
+        rows = (
+            row
+            for row in rows
+            if policy.is_age_eligible(row.camera, float(row.end_time), now)
+        )
+    candidates = scan(rows, path_map)
+
+    if not restore and policy.uses_pinning:
+        candidates, pinned = evaluate_policy(
+            database,
+            candidates,
+            policy,
+            now=now,
+            cameras=cameras,
+            for_previews=(job.media == "previews"),
+        )
+    else:
+        pinned = PinnedSummary()
+    show_pinned = not restore and (policy.uses_pinning or pinned.segments > 0)
+
+    def _with_pinned(payload: dict) -> dict:
+        if not restore:
+            payload["pinned"] = pinned.to_dict()
+        return payload
 
     if free_target is not None:
         if same_filesystem(source_root, dest_root):
@@ -543,19 +754,38 @@ def _one_pass(
                 f"{human_bytes(available)} already free on {source_root}, "
                 "nothing to move"
             )
-            _echo_empty(note, as_json, table=not commit)
-            return EXIT_OK, {"segments": 0, "cameras": [], "note": note}
+            _echo_empty(
+                note,
+                as_json,
+                table=not commit,
+                pinned=pinned if show_pinned else None,
+            )
+            return EXIT_OK, _with_pinned({"segments": 0, "cameras": [], "note": note})
+
+    if policy_active and limit is not None:
+        candidates = candidates[:limit]
 
     if not candidates:
-        note = _no_rows_hint(
-            db_root,
-            model,
-            path_map,
-            "--cold" if restore else "--hot",
-            destination=_db_root(dest_root, path_map),
+        if pinned.segments > 0:
+            note = (
+                f"all {pinned.segments} eligible segments are pinned by policy, "
+                "nothing to move"
+            )
+        else:
+            note = _no_rows_hint(
+                db_root,
+                model,
+                path_map,
+                "--cold" if restore else "--hot",
+                destination=_db_root(dest_root, path_map),
+            )
+        _echo_empty(
+            note,
+            as_json,
+            table=not commit,
+            pinned=pinned if show_pinned else None,
         )
-        _echo_empty(note, as_json, table=not commit)
-        return EXIT_OK, {"segments": 0, "cameras": [], "note": note}
+        return EXIT_OK, _with_pinned({"segments": 0, "cameras": [], "note": note})
 
     shortfall = _cold_headroom(candidates, dest_root, cold_floor)
     if shortfall:
@@ -563,13 +793,22 @@ def _one_pass(
         click.echo(shortfall.render(blocked), err=True)
         if blocked:
             click.echo("nothing was moved. Pass --i-know to go ahead anyway.", err=True)
-            return EXIT_REFUSED, {
-                "segments": len(candidates),
-                "refused": shortfall.message,
-            }
+            return EXIT_REFUSED, _with_pinned(
+                {
+                    "segments": len(candidates),
+                    "refused": shortfall.message,
+                }
+            )
 
     if not commit:
-        payload = _print_plan(candidates, as_json, job.media, restore)
+        payload = _print_plan(
+            candidates,
+            as_json,
+            job.media,
+            restore,
+            pinned=pinned if not restore else None,
+            show_pinned=show_pinned,
+        )
         return EXIT_OK, payload
 
     note = missing_note(candidates)
@@ -595,7 +834,7 @@ def _one_pass(
         limiter=limiter,
     )
 
-    payload = move_payload(report)
+    payload = _with_pinned(move_payload(report))
     payload["direction"] = "restore" if restore else "move"
     payload["media"] = job.media
     payload["swept_partials"] = [str(p) for p in swept]
@@ -605,15 +844,25 @@ def _one_pass(
         if report.pruned_dirs:
             click.echo(f"pruned {len(report.pruned_dirs)} empty directories")
         click.echo(move_summary(report))
+        if show_pinned:
+            click.echo(pinned_summary_line(pinned))
     return (EXIT_FAILURE if report.failures else EXIT_OK), payload
 
 
-def _echo_empty(note: str, as_json: bool, table: bool) -> None:
+def _echo_empty(
+    note: str,
+    as_json: bool,
+    table: bool,
+    *,
+    pinned: PinnedSummary | None = None,
+) -> None:
     """An empty result: a dry run wants the table, a move just wants the reason."""
     if as_json:
         return
     if table:
         click.echo(plan_table([]))
+    if pinned is not None:
+        click.echo(pinned_summary_line(pinned))
     click.echo(note)
 
 
@@ -645,14 +894,26 @@ def _cold_headroom(candidates, dest_root: Path, floor: tuple[str, float] | None)
     )
 
 
-def _print_plan(candidates, as_json: bool, media: str, restore: bool) -> dict:
+def _print_plan(
+    candidates,
+    as_json: bool,
+    media: str,
+    restore: bool,
+    *,
+    pinned: PinnedSummary | None = None,
+    show_pinned: bool = False,
+) -> dict:
     payload = candidates_payload(candidates)
     payload["dry_run"] = True
     payload["direction"] = "restore" if restore else "move"
     payload["media"] = media
+    if pinned is not None:
+        payload["pinned"] = pinned.to_dict()
     if as_json:
         return payload
     click.echo(plan_table(candidates))
+    if show_pinned and pinned is not None:
+        click.echo(pinned_summary_line(pinned))
     note = missing_note(candidates)
     if note:
         click.echo(note, err=True)
@@ -675,7 +936,7 @@ def _print_plan(candidates, as_json: bool, media: str, restore: bool) -> dict:
 @click.option(
     "--tolerance-mb",
     type=float,
-    callback=_tolerance,
+    callback=_nonnegative_float,
     default=0.0,
     show_default=True,
     help="Allowed difference between the recorded segment_size and the file.",
@@ -839,7 +1100,7 @@ def main() -> None:
     except FrigateDatabaseError as exc:
         click.echo(f"error: {exc}", err=True)
         sys.exit(EXIT_FAILURE)
-    except DatabaseBusy as exc:
+    except (DatabaseBusy, PolicyError) as exc:
         click.echo(f"error: {exc}", err=True)
         sys.exit(EXIT_FAILURE)
     except OSError as exc:

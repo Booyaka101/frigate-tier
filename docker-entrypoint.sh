@@ -16,6 +16,7 @@ INTERVAL="${FRIGATE_TIER_INTERVAL:-3600}"
 PREVIEW_HOT="${FRIGATE_TIER_PREVIEW_HOT:-}"
 PREVIEW_COLD="${FRIGATE_TIER_PREVIEW_COLD:-}"
 PREFIXES="${FRIGATE_TIER_DB_PATH_PREFIX:-}"
+CAMERA_OLDER_THAN="${FRIGATE_TIER_CAMERA_OLDER_THAN:-}"
 EXTRA="${FRIGATE_TIER_ARGS:-}"
 
 if [ -z "$COLD" ]; then
@@ -71,6 +72,27 @@ pass() {
     if [ -n "${FRIGATE_TIER_BANDWIDTH_LIMIT:-}" ]; then
         set -- "$@" --bandwidth-limit "$FRIGATE_TIER_BANDWIDTH_LIMIT"
     fi
+    if [ "${FRIGATE_TIER_KEEP_ALERTS:-0}" = "1" ]; then
+        set -- "$@" --keep-alerts
+    fi
+    if [ "${FRIGATE_TIER_KEEP_DETECTIONS:-0}" = "1" ]; then
+        set -- "$@" --keep-detections
+    fi
+    if [ "${FRIGATE_TIER_KEEP_RETAINED:-0}" = "1" ]; then
+        set -- "$@" --keep-retained
+    fi
+    if [ -n "${FRIGATE_TIER_ALERTS_OLDER_THAN:-}" ]; then
+        set -- "$@" --alerts-older-than "$FRIGATE_TIER_ALERTS_OLDER_THAN"
+    fi
+    if [ -n "${FRIGATE_TIER_DETECTIONS_OLDER_THAN:-}" ]; then
+        set -- "$@" --detections-older-than "$FRIGATE_TIER_DETECTIONS_OLDER_THAN"
+    fi
+    if [ -n "${FRIGATE_TIER_PAD_SECONDS:-}" ]; then
+        set -- "$@" --pad-seconds "$FRIGATE_TIER_PAD_SECONDS"
+    fi
+    for rule in $CAMERA_OLDER_THAN; do
+        set -- "$@" --camera-older-than "$rule"
+    done
     # shellcheck disable=SC2086
     invoke "$@" $COMMIT $ACK $EXTRA || report $? "move"
 

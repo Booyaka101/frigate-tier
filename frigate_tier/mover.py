@@ -55,6 +55,7 @@ class Candidate:
     size: int
     exists: bool
     segment_size: float | None = None
+    objects: int | None = None
 
 
 @dataclass
@@ -96,7 +97,15 @@ class RelocationReport:
 
 def columns(model: type[Model]) -> list:
     """Only the columns this tool reads, so an older Frigate schema still works."""
-    wanted = ("id", "camera", "path", "start_time", "end_time", "segment_size")
+    wanted = (
+        "id",
+        "camera",
+        "path",
+        "start_time",
+        "end_time",
+        "segment_size",
+        "objects",
+    )
     return [getattr(model, name) for name in wanted if hasattr(model, name)]
 
 
@@ -152,6 +161,7 @@ def scan(rows: Iterable[Model], path_map: PathMap) -> list[Candidate]:
                 size=size,
                 exists=exists,
                 segment_size=getattr(row, "segment_size", None),
+                objects=getattr(row, "objects", None),
             )
         )
     return candidates
