@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="216" viewBox="0 0 960 216" role="img" aria-label="frigate-tier: Move old Frigate NVR recording segments onto slower storage and keep them playable in Frigate.">
+  <style>
+    .mcell { animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+    .status-dot { animation: dot-pulse 2.6s ease-in-out infinite; }
+    @keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    
+        .frame-head { animation: fh-slide 5s ease-in-out infinite; }
+        @keyframes fh-slide { 0%, 100% { transform: translateX(0px); } 50% { transform: translateX(-60px); } }
+        
+    @media (prefers-reduced-motion: reduce) { .mcell, .status-dot, .playhead, .seg-active, .kerf-path, .anchor-dot, .caret, .cite-a, .cite-b, .scan-beam, .flag-cell, .frame-head, .dep-edge, .tab-bar { animation: none !important; opacity: 1 !important; transform: none !important; } }
+  </style>
+  <defs>
+    <clipPath id="card-clip">
+      <rect x="0.5" y="0.5" width="959" height="215" rx="6"/>
+    </clipPath>
+    <pattern id="micro-dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="0.85" fill="#c8c5b9"/>
+    </pattern>
+  </defs>
+
+  <g clip-path="url(#card-clip)">
+    <rect x="0" y="0" width="960" height="216" fill="#f6f5f0"/>
+    <rect x="0" y="0" width="960" height="38" fill="#ffffff"/>
+    <line x1="0" y1="38.5" x2="960" y2="38.5" stroke="#dfddd4" stroke-width="1"/>
+
+    <g transform="translate(20, 11)" fill="none">
+      <rect x="0.75" y="0.75" width="14.5" height="14.5" rx="2" stroke="#161614" stroke-width="1.25"/>
+      <rect x="3" y="3" width="5.5" height="5.5" rx="0.75" fill="#c24d2c"/>
+      <line x1="10.25" y1="3.5" x2="13" y2="3.5" stroke="#161614" stroke-width="1.25" stroke-linecap="square"/>
+      <line x1="10.25" y1="6.5" x2="13" y2="6.5" stroke="#161614" stroke-width="1.25" stroke-linecap="square"/>
+      <line x1="3" y1="11.5" x2="13" y2="11.5" stroke="#161614" stroke-width="1.25" stroke-linecap="square"/>
+    </g>
+
+    <text x="46" y="23" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="10.5" letter-spacing="1.2" fill="#5c5a54">BOOYAKA101 / NVR / STORAGE TIERING</text>
+    <rect class="status-dot" x="786.5" y="16" width="6" height="6" rx="1" fill="#1f6f4a"/>
+    <text x="940" y="23" text-anchor="end" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="10.5" letter-spacing="0.4" fill="#838077">v1.3.0 · PYTHON · MIT</text>
+
+    <rect x="630" y="39" width="330" height="129" fill="url(#micro-dots)" opacity="0.7"/>
+    <line x1="630.5" y1="39" x2="630.5" y2="168" stroke="#dfddd4" stroke-width="1"/>
+
+    <rect x="28" y="64" width="3" height="78" fill="#c24d2c"/>
+    <text x="46" y="91" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' font-size="34" font-weight="700" letter-spacing="-0.8" fill="#161614">frigate-tier</text>
+    <text x="46" y="117" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' font-size="14" fill="#5c5a54">Move old Frigate NVR recording segments onto slower</text><text x="46" y="137" font-family='-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' font-size="14" fill="#5c5a54">storage and keep them playable in Frigate.</text>
+
+    <g transform="translate(665, 51)">
+      <rect x="0" y="0" width="260" height="104" rx="4" fill="#ffffff" stroke="#dfddd4" stroke-width="1"/><text x="14" y="16" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="8" fill="#838077" letter-spacing="0.8">FRAME PIPELINE</text><rect x="14" y="26" width="52" height="44" rx="2" fill="#eeece5" stroke="#c8c5b9" stroke-width="1.2"/><line x1="22" y1="56" x2="58" y2="38" stroke="#c8c5b9" stroke-width="1"/><rect x="74" y="26" width="52" height="44" rx="2" fill="#eeece5" stroke="#c8c5b9" stroke-width="1.2"/><line x1="82" y1="56" x2="118" y2="38" stroke="#c8c5b9" stroke-width="1"/><rect x="134" y="26" width="52" height="44" rx="2" fill="#f7e6e0" stroke="#c24d2c" stroke-width="1.2"/><line x1="142" y1="56" x2="178" y2="38" stroke="#c24d2c" stroke-width="1"/><rect x="194" y="26" width="52" height="44" rx="2" fill="#eeece5" stroke="#c8c5b9" stroke-width="1.2"/><line x1="202" y1="56" x2="238" y2="38" stroke="#c8c5b9" stroke-width="1"/><line x1="14" y1="84" x2="246" y2="84" stroke="#c8c5b9" stroke-width="1.5"/><rect class="frame-head" x="134" y="79" width="52" height="10" rx="1.5" fill="#c24d2c"/>
+    </g>
+
+    <rect x="0" y="168" width="960" height="48" fill="#ffffff"/>
+    <line x1="0" y1="168.5" x2="960" y2="168.5" stroke="#dfddd4" stroke-width="1"/>
+    <g class="mcell" style="animation-delay:0.05s"><text x="20" y="187" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="9.5" letter-spacing="1" fill="#838077">01 / RUNTIME</text><text x="20" y="205" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="12.5" font-weight="600" fill="#161614">Python 3.11+</text></g><line x1="240.5" y1="169" x2="240.5" y2="215" stroke="#dfddd4" stroke-width="1"/><g class="mcell" style="animation-delay:0.11s"><text x="260" y="187" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="9.5" letter-spacing="1" fill="#838077">02 / DEPS</text><text x="260" y="205" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="12.5" font-weight="600" fill="#161614">peewee + click</text></g><line x1="480.5" y1="169" x2="480.5" y2="215" stroke="#dfddd4" stroke-width="1"/><g class="mcell" style="animation-delay:0.17s"><text x="500" y="187" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="9.5" letter-spacing="1" fill="#838077">03 / VERIFY</text><text x="500" y="205" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="12.5" font-weight="600" fill="#161614">SHA-256 + SQLite TX</text></g><line x1="720.5" y1="169" x2="720.5" y2="215" stroke="#dfddd4" stroke-width="1"/><g class="mcell" style="animation-delay:0.23s"><text x="740" y="187" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="9.5" letter-spacing="1" fill="#838077">04 / E2E SUITE</text><text x="740" y="205" font-family='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace' font-size="12.5" font-weight="600" fill="#161614">315 segments / 0 lost</text></g>
+  </g>
+
+  <rect x="0.5" y="0.5" width="959" height="215" rx="6" fill="none" stroke="#dfddd4" stroke-width="1"/>
+</svg>
