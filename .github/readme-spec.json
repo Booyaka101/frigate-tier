@@ -1,0 +1,68 @@
+{
+  "title": "frigate-tier",
+  "repo_slug": "frigate-tier",
+  "category": "NVR / STORAGE TIERING",
+  "meta_right": "v1.3.0 · PYTHON · MIT",
+  "tagline": "Move old Frigate NVR recording segments onto slower storage and keep them playable in Frigate.",
+  "schematic": "media",
+  "status": "ok",
+  "metrics": [
+    ["RUNTIME", "Python 3.11+"],
+    ["DEPS", "peewee + click"],
+    ["VERIFY", "SHA-256 + SQLite TX"],
+    ["E2E SUITE", "315 segments / 0 lost"]
+  ],
+  "buttons": [
+    {"label": "INSTALL / QUICKSTART", "primary": true},
+    {"label": "RELEASE v1.3.0"},
+    {"label": "DOCKER COMPOSE"}
+  ],
+  "pipeline": [
+    {
+      "title": "Plan",
+      "lines": ["read-only SQLite", "filter age & pins"]
+    },
+    {
+      "title": "Audit",
+      "lines": ["safety.py layout gate", "refuse bad mounts"]
+    },
+    {
+      "title": "Copy & Hash",
+      "lines": ["write .part + fsync", "verify size + sha256"],
+      "accent": true
+    },
+    {
+      "title": "Commit Row",
+      "lines": ["os.replace + fsync", "atomic path UPDATE"]
+    },
+    {
+      "title": "Unlink & Check",
+      "lines": ["unlink source last", "verify + sync-report"]
+    }
+  ],
+  "telemetry_chart": {
+    "subtitle": "E2E RUN / FFMPEG VERIFIED",
+    "rows": [
+      {"label": "E2E Archived", "pct": 0.80, "value": "252 / 315 segments", "tone": "accent"},
+      {"label": "Concat Playback", "pct": 1.00, "value": "300 / 300 clips ok", "tone": "forest"},
+      {"label": "SIGKILL Recovery", "pct": 1.00, "value": "126 / 126 decoded ok", "tone": "forest"},
+      {"label": "Resume Pass", "pct": 0.84, "value": "67 moved / 80 checked", "tone": "neutral"}
+    ]
+  },
+  "demo": {
+    "title": "frigate-tier · bash",
+    "lines": [
+      {"kind": "cmd", "text": "frigate-tier plan --db /config/frigate.db --older-than 3d --db-path-prefix ..."},
+      {"kind": "dim", "text": "camera        segments   size      oldest                newest"},
+      {"kind": "out", "text": "driveway            45   103.9 MB  2026-08-25 02:00Z     2026-08-27 02:02Z"},
+      {"kind": "out", "text": "front_door          45   103.9 MB  2026-08-25 02:00Z     2026-08-27 02:02Z"},
+      {"kind": "out", "text": "side_gate           45   104.1 MB  2026-08-25 02:00Z     2026-08-27 02:02Z"},
+      {"kind": "accent", "text": "total              135   312.0 MB"},
+      {"kind": "ok", "text": "dry run - nothing moved"}
+    ]
+  },
+  "telemetry": {
+    "github_release": true,
+    "pypi": "frigate-tier"
+  }
+}
