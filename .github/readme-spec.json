@@ -2,7 +2,7 @@
   "title": "frigate-tier",
   "repo_slug": "frigate-tier",
   "category": "NVR / STORAGE TIERING",
-  "meta_right": "v1.3.0 · PYTHON · MIT",
+  "meta_right": "v1.3.0 · PYTHON · AGPL-3.0",
   "tagline": "Move old Frigate NVR recording segments onto slower storage and keep them playable in Frigate.",
   "schematic": "media",
   "status": "ok",
