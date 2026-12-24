@@ -502,6 +502,10 @@ frigate-tier plan --db /tmp/frigate-demo/config/frigate.db \
 
 </details>
 
+## Support
+
+If frigate-tier helps manage your NVR storage, you can support development via [GitHub Sponsors](https://github.com/sponsors/Booyaka101).
+
 ## License
 
 Dual-licensed under GNU AGPL-3.0-or-later ([LICENSE](LICENSE)) and a Commercial License.

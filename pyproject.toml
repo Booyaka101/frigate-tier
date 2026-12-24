@@ -37,6 +37,7 @@ Homepage = "https://github.com/Booyaka101/frigate-tier"
 Repository = "https://github.com/Booyaka101/frigate-tier"
 Issues = "https://github.com/Booyaka101/frigate-tier/issues"
 Changelog = "https://github.com/Booyaka101/frigate-tier/blob/main/CHANGELOG.md"
+Sponsor = "https://github.com/sponsors/Booyaka101"
 
 [project.scripts]
 frigate-tier = "frigate_tier.__main__:main"
