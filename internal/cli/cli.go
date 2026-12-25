@@ -23,8 +23,8 @@ import (
 	"github.com/Booyaka101/frigate-tier/internal/syncscan"
 )
 
-// Version matches the release tag; kept at 1.3.0 until the post-review bump to 2.0.0.
-const Version = "1.3.0"
+// Version matches the release tag.
+const Version = "2.0.0"
 
 const (
 	ExitOK      = 0

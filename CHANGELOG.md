@@ -4,6 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-26
+
+### Changed
+
+- Rewrote the CLI and daemon runtime from Python (`peewee` + `click`) to Go 1.26 with
+  pure-Go SQLite (`modernc.org/sqlite`) and `golang.org/x/sys` (zero CGO). Existing
+  CLI commands, flags, exit codes (`0/1/2/3`), JSON report schemas, refusal rules,
+  locking sidecars, and crash-recovery semantics are preserved.
+- Replaced the `python:3.11-slim` container image with a multi-stage
+  `golang:1.26-alpine` to `alpine:3.21` build (6.95 MB image reported by Docker
+  `{{.Size}}` in CI, native cross-compilation for `linux/amd64` and `linux/arm64`).
+- Standalone static release binaries (`frigate-tier-linux-amd64`,
+  `frigate-tier-linux-arm64`, `frigate-tier.exe`) are now attached to GitHub
+  Releases (~7.1-7.4 MB each). The last Python release (`v1.3.0`) remains archived
+  on PyPI.
+- Moved `frigate_tier/fixture.py` to `tests/e2e/fixture.py` using only the Python
+  standard library `sqlite3` module, and replaced the Python unit test suite with
+  Go tests across `internal/*` (including POSIX `docker-entrypoint.sh` stub tests).
+- Kept `docker-entrypoint.sh` unchanged; fixed the stale
+  `org.opencontainers.image.licenses` image label from `MIT` to `AGPL-3.0-or-later`.
+- CI E2E run (`run.sh` + `crash.sh` on 315 720p segments and SIGKILL recovery)
+  moved 240 recordings (524.9 MB) and 12 previews (26.1 MB) in ~3.1s, restored in
+  ~3.1s, and completed the full job in 9m29s (down from 13m24s on Python).
+
+### Fixed
+
+- Anchored `/frigate-tier` and `/frigate-tier.exe` in `.gitignore` so
+  `cmd/frigate-tier/` is never masked.
+- Clamped `--progress-every` values below `1` to `1` to match Python behavior.
+
 ## [1.3.0] - 2026-12-19
 
 ### Added
@@ -124,6 +154,7 @@ First release.
   rebuilds Frigate's own concat playlist from the post-move rows and runs ffmpeg over it, so
   playback across both tiers is proved rather than asserted.
 
+[2.0.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.0
 [1.3.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.1.0
