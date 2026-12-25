@@ -1,9 +1,9 @@
 """Build a throwaway Frigate media tree with real mp4 segments.
 
-Development and test use only: the CLI never imports this, and this is the only
-module in the package that creates database tables. Requires ffmpeg on PATH.
+End-to-end test and demo helper: creates a synthetic SQLite database and real
+ffmpeg mp4 segments using only the Python standard library and ffmpeg on PATH.
 
-    python -m frigate_tier.fixture /tmp/frigate-demo
+    python tests/e2e/fixture.py /tmp/frigate-demo
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import random
 import shutil
+import sqlite3
 import string
 import subprocess
 import sys
@@ -20,8 +21,6 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from . import db as ftdb
 
 CAMERAS = ("driveway", "front_door")
 DAY_OFFSETS = (5, 4, 0)  # the newest day is today, so --older-than has work to do
@@ -282,59 +281,113 @@ def _sample_policy_rows(recordings: Sequence[dict]) -> tuple[list[dict], list[di
 
 
 def _write_database(fixture: Fixture, *, include_policy_tables: bool = True) -> None:
-    database = ftdb.database
-    if not database.is_closed():
-        database.close()
-    database.init(str(fixture.db_path), pragmas=ftdb.PRAGMAS)
-    database.connect(reuse_if_open=True)
-    tables = [ftdb.Recordings, ftdb.Previews]
-    if include_policy_tables or fixture.review_segments or fixture.events:
-        tables.extend([ftdb.ReviewSegment, ftdb.Event])
-    database.create_tables(tables)
-    with database.atomic():
-        for record in fixture.recordings:
-            ftdb.Recordings.create(
-                id=_rand_id(record["start_time"]),
-                camera=record["camera"],
-                path=str(record["path"]),
-                start_time=record["start_time"],
-                end_time=record["end_time"],
-                duration=record["duration"],
-                motion=record["motion"],
-                objects=record["objects"],
-                dBFS=record["dBFS"],
-                segment_size=round(record["bytes"] / (1 << 20), 2),
-                regions=record["regions"],
-                motion_heatmap=None,
+    conn = sqlite3.connect(fixture.db_path)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=15000")
+        conn.execute(
+            "CREATE TABLE recordings ("
+            "id TEXT NOT NULL PRIMARY KEY, camera TEXT, path TEXT UNIQUE, "
+            "start_time REAL, end_time REAL, duration REAL, motion INTEGER, "
+            "objects INTEGER, dBFS INTEGER, segment_size REAL, regions INTEGER, "
+            "motion_heatmap TEXT)"
+        )
+        conn.execute("CREATE INDEX recordings_camera ON recordings(camera)")
+        conn.execute(
+            "CREATE TABLE previews ("
+            "id TEXT NOT NULL PRIMARY KEY, camera TEXT, path TEXT UNIQUE, "
+            "start_time REAL, end_time REAL, duration REAL)"
+        )
+        conn.execute("CREATE INDEX previews_camera ON previews(camera)")
+
+        if include_policy_tables or fixture.review_segments or fixture.events:
+            conn.execute(
+                "CREATE TABLE reviewsegment ("
+                "id TEXT NOT NULL PRIMARY KEY, camera TEXT, start_time REAL, "
+                "end_time REAL, severity TEXT, has_been_reviewed INTEGER)"
             )
-        for record in fixture.previews:
-            ftdb.Previews.create(
-                id=_rand_id(record["start_time"]),
-                camera=record["camera"],
-                path=str(record["path"]),
-                start_time=record["start_time"],
-                end_time=record["end_time"],
-                duration=record["duration"],
+            conn.execute("CREATE INDEX reviewsegment_camera ON reviewsegment(camera)")
+            conn.execute(
+                "CREATE TABLE event ("
+                "id TEXT NOT NULL PRIMARY KEY, camera TEXT, start_time REAL, "
+                "end_time REAL, has_clip INTEGER, retain_indefinitely INTEGER)"
             )
-        for item in fixture.review_segments:
-            ftdb.ReviewSegment.create(
-                id=item.get("id") or _rand_id(item["start_time"]),
-                camera=item["camera"],
-                start_time=item["start_time"],
-                end_time=item.get("end_time"),
-                severity=item.get("severity", "alert"),
-                has_been_reviewed=item.get("has_been_reviewed", False),
+            conn.execute("CREATE INDEX event_camera ON event(camera)")
+
+        with conn:
+            conn.executemany(
+                "INSERT INTO recordings "
+                "(id, camera, path, start_time, end_time, duration, motion, objects, "
+                "dBFS, segment_size, regions, motion_heatmap) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                [
+                    (
+                        _rand_id(r["start_time"]),
+                        r["camera"],
+                        str(r["path"]),
+                        r["start_time"],
+                        r["end_time"],
+                        r["duration"],
+                        r["motion"],
+                        r["objects"],
+                        r["dBFS"],
+                        round(r["bytes"] / (1 << 20), 2),
+                        r["regions"],
+                    )
+                    for r in fixture.recordings
+                ],
             )
-        for item in fixture.events:
-            ftdb.Event.create(
-                id=item.get("id") or _rand_id(item["start_time"]),
-                camera=item["camera"],
-                start_time=item["start_time"],
-                end_time=item.get("end_time"),
-                has_clip=item.get("has_clip", True),
-                retain_indefinitely=item.get("retain_indefinitely", False),
+            conn.executemany(
+                "INSERT INTO previews (id, camera, path, start_time, end_time, duration) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        _rand_id(r["start_time"]),
+                        r["camera"],
+                        str(r["path"]),
+                        r["start_time"],
+                        r["end_time"],
+                        r["duration"],
+                    )
+                    for r in fixture.previews
+                ],
             )
-    database.close()
+            if fixture.review_segments:
+                conn.executemany(
+                    "INSERT INTO reviewsegment "
+                    "(id, camera, start_time, end_time, severity, has_been_reviewed) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            item.get("id") or _rand_id(item["start_time"]),
+                            item["camera"],
+                            item["start_time"],
+                            item.get("end_time"),
+                            item.get("severity", "alert"),
+                            int(bool(item.get("has_been_reviewed", False))),
+                        )
+                        for item in fixture.review_segments
+                    ],
+                )
+            if fixture.events:
+                conn.executemany(
+                    "INSERT INTO event "
+                    "(id, camera, start_time, end_time, has_clip, retain_indefinitely) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            item.get("id") or _rand_id(item["start_time"]),
+                            item["camera"],
+                            item["start_time"],
+                            item.get("end_time"),
+                            int(bool(item.get("has_clip", True))),
+                            int(bool(item.get("retain_indefinitely", False))),
+                        )
+                        for item in fixture.events
+                    ],
+                )
+    finally:
+        conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:

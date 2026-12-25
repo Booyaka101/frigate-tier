@@ -1,15 +1,25 @@
-FROM python:3.11-slim
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/frigate-tier ./cmd/frigate-tier
+
+FROM alpine:3.21
 
 LABEL org.opencontainers.image.title="frigate-tier" \
       org.opencontainers.image.description="Move old Frigate recording segments to slower storage and keep them playable." \
       org.opencontainers.image.source="https://github.com/Booyaka101/frigate-tier" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
-WORKDIR /src
-COPY pyproject.toml README.md LICENSE ./
-COPY frigate_tier ./frigate_tier
-RUN pip install --no-cache-dir . && rm -rf /src
-
+RUN apk add --no-cache ca-certificates tzdata
+COPY --from=build /out/frigate-tier /usr/local/bin/frigate-tier
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
