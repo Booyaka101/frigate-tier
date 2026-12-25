@@ -17,15 +17,16 @@ func runEntrypointStub(t *testing.T, args []string, extraEnv map[string]string) 
 	capture := filepath.Join(binDir, "calls.txt")
 	stub := filepath.Join(binDir, "frigate-tier")
 	script := `#!/bin/sh
+cmd="${1:-}"
 {
-  printf '%s' "$1"
+  printf '%s' "$cmd"
   shift
   for a in "$@"; do
     printf '\037%s' "$a"
   done
   printf '\n'
 } >> "$CAPTURE"
-if [ -n "${FAIL_MOVE:-}" ] && [ "${1:-}" = "move" ]; then
+if [ -n "${FAIL_MOVE:-}" ] && [ "$cmd" = "move" ]; then
   exit "$FAIL_MOVE"
 fi
 exit 0

@@ -304,7 +304,7 @@ func Relocate(
 	touched := make(map[string]struct{})
 	progressEvery := opts.ProgressEvery
 	if progressEvery < 1 {
-		progressEvery = 500
+		progressEvery = 1
 	}
 
 	for i, cand := range candidates {
