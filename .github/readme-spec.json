@@ -2,19 +2,19 @@
   "title": "frigate-tier",
   "repo_slug": "frigate-tier",
   "category": "NVR / STORAGE TIERING",
-  "meta_right": "v1.3.0 · PYTHON · AGPL-3.0",
+  "meta_right": "v2.0.0 · GO · AGPL-3.0",
   "tagline": "Move old Frigate NVR recording segments onto slower storage and keep them playable in Frigate.",
   "schematic": "media",
   "status": "ok",
   "metrics": [
-    ["RUNTIME", "Python 3.11+"],
-    ["DEPS", "peewee + click"],
+    ["RUNTIME", "Go 1.26 (static)"],
+    ["IMAGE", "7.0 MB Alpine"],
     ["VERIFY", "SHA-256 + SQLite TX"],
     ["E2E SUITE", "315 segments / 0 lost"]
   ],
   "buttons": [
     {"label": "INSTALL / QUICKSTART", "primary": true},
-    {"label": "RELEASE v1.3.0"},
+    {"label": "RELEASE v2.0.0"},
     {"label": "DOCKER COMPOSE"}
   ],
   "pipeline": [
@@ -24,7 +24,7 @@
     },
     {
       "title": "Audit",
-      "lines": ["safety.py layout gate", "refuse bad mounts"]
+      "lines": ["internal/safety gate", "refuse bad mounts"]
     },
     {
       "title": "Copy & Hash",
@@ -33,7 +33,7 @@
     },
     {
       "title": "Commit Row",
-      "lines": ["os.replace + fsync", "atomic path UPDATE"]
+      "lines": ["os.Rename + fsync", "atomic path UPDATE"]
     },
     {
       "title": "Unlink & Check",
@@ -46,7 +46,7 @@
       {"label": "E2E Archived", "pct": 0.80, "value": "252 / 315 segments", "tone": "accent"},
       {"label": "Concat Playback", "pct": 1.00, "value": "300 / 300 clips ok", "tone": "forest"},
       {"label": "SIGKILL Recovery", "pct": 1.00, "value": "126 / 126 decoded ok", "tone": "forest"},
-      {"label": "Resume Pass", "pct": 0.84, "value": "67 moved / 80 checked", "tone": "neutral"}
+      {"label": "Resume Pass", "pct": 0.83, "value": "66 moved / 80 checked", "tone": "neutral"}
     ]
   },
   "demo": {
@@ -62,7 +62,6 @@
     ]
   },
   "telemetry": {
-    "github_release": true,
-    "pypi": "frigate-tier"
+    "github_release": true
   }
 }

@@ -13,10 +13,10 @@
     <img alt="Install / Quickstart" src=".github/assets/btn-1-dark.svg" height="34">
   </picture></a>
   &nbsp;
-  <a href="https://github.com/Booyaka101/frigate-tier/releases/tag/v1.3.0"><picture>
+  <a href="https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.0"><picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg">
-    <img alt="Release v1.3.0" src=".github/assets/btn-2-dark.svg" height="34">
+    <img alt="Release v2.0.0" src=".github/assets/btn-2-dark.svg" height="34">
   </picture></a>
   &nbsp;
   <a href="#docker"><picture>
@@ -29,8 +29,7 @@
 <p align="center">
   <a href="https://github.com/Booyaka101/frigate-tier/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/frigate-tier/ci.yml?branch=main&style=flat-square&label=CI&labelColor=181816&color=1f6f4a"></a>
   <a href="https://github.com/Booyaka101/frigate-tier/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Booyaka101/frigate-tier?style=flat-square&label=RELEASE&labelColor=181816&color=c24d2c"></a>
-  <a href="https://pypi.org/project/frigate-tier/"><img alt="PyPI" src="https://img.shields.io/pypi/v/frigate-tier?style=flat-square&label=PYPI&labelColor=181816&color=c24d2c"></a>
-  <a href="https://pypi.org/project/frigate-tier/"><img alt="Python" src="https://img.shields.io/pypi/pyversions/frigate-tier?style=flat-square&label=PYTHON&labelColor=181816&color=5c5a54"></a>
+  <a href="go.mod"><img alt="Go" src="https://img.shields.io/github/go-mod/go-version/Booyaka101/frigate-tier?style=flat-square&label=GO&labelColor=181816&color=5c5a54"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/Booyaka101/frigate-tier?style=flat-square&label=LICENSE&labelColor=181816&color=5c5a54"></a>
 </p>
 
@@ -72,7 +71,7 @@ frigate-tier is that job done properly: one command, per-segment verification, a
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/refusals.png" alt="frigate-tier refusing two bad layouts" width="100%"><br>
-      <sub><code>safety.py</code> refusing unsafe cold-tier layouts</sub>
+      <sub><code>internal/safety</code> refusing unsafe cold-tier layouts</sub>
     </td>
   </tr>
 </table>
@@ -93,13 +92,13 @@ frigate-tier is that job done properly: one command, per-segment verification, a
 
 ## Quick Start
 
+Download a static binary from the [latest release](https://github.com/Booyaka101/frigate-tier/releases/latest) (`frigate-tier-linux-amd64`, `frigate-tier-linux-arm64`, or `frigate-tier.exe`), use the Docker image below, or build from source:
+
 ```bash
-pip install frigate-tier
-# or, without installing:
-uvx frigate-tier --help
+go install github.com/Booyaka101/frigate-tier/cmd/frigate-tier@latest
 ```
 
-Python 3.11 or newer. The only runtime dependencies are peewee (Frigate's own ORM) and click.
+Static Go binary with pure-Go SQLite (`modernc.org/sqlite`) and `golang.org/x/sys`, with zero CGO and no runtime dependencies. The legacy Python `1.3.0` release remains archived on PyPI.
 
 Look before you leap. `plan` never writes anything:
 
@@ -186,7 +185,7 @@ Frigate 0.18 added `POST /api/media/sync` and a Maintenance pane button that rec
 
 Both abort at a 50% threshold, and `force: true` removes even that.
 
-Consequences, all enforced in `frigate_tier/safety.py`:
+Consequences, all enforced in `internal/safety/safety.go`:
 
 - **A cold tier under the hot recordings root will be eaten.** frigate-tier refuses that layout outright, with no override. A cold tier elsewhere under the Frigate media root is refused unless you pass `--i-know`.
 - **A cold tier Frigate cannot see means the rows get deleted, not just unplayable.** That is why the container mapping is a refusal and not a note in the docs. Get the bind mount right, run `frigate-tier verify` from the host, and confirm playback in the UI before a large move.
@@ -221,7 +220,7 @@ services:
       - /mnt/nas/frigate/recordings:/media/archive/recordings
 
   frigate-tier:
-    image: ghcr.io/booyaka101/frigate-tier:1.3.0
+    image: ghcr.io/booyaka101/frigate-tier:2.0.0
     restart: unless-stopped
     environment:
       FRIGATE_TIER_COLD: /mnt/archive/recordings
@@ -242,7 +241,7 @@ The same NAS directory is mounted at `/mnt/archive/recordings` for frigate-tier 
 With `FRIGATE_TIER_INTERVAL=0` the container runs one pass and exits with the worst exit code of that pass (ideal for cron or a systemd timer). `SIGTERM` stops the interval loop after the active command returns. Passing arguments to the container skips the loop and runs the CLI once:
 
 ```bash
-docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:1.3.0 --help
+docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:2.0.0 --help
 ```
 
 <picture>
@@ -269,7 +268,7 @@ front_door: 100 clips concat to 1000.00s (sum of parts 1000.00s) ok
 side_gate:  100 clips concat to 1000.00s (sum of parts 1000.00s) ok
 ```
 
-CI runs on Python 3.11, 3.12, and 3.13 against both peewee 3.17 (Frigate's own pin) and the current release, plus packaging, Docker image, and full Linux e2e + `SIGKILL` crash-recovery jobs.
+CI runs `gofmt`, `go vet`, `go test ./...`, cross-compiles static binaries for `linux/amd64`, `linux/arm64`, and `windows/amd64`, builds the Alpine Docker image (6.95 MB), and runs the full Linux e2e + `SIGKILL` crash-recovery jobs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
@@ -290,7 +289,7 @@ Frigate resolves recordings through the database, not through a fixed directory:
 
 So a segment plays from any path the Frigate container can see, as long as the row is updated to match. That is the whole trick, and it is why `--db-path-prefix` matters so much.
 
-The test suite proves it rather than asserting it. `tests/test_playback.py` builds the same concat playlist Frigate builds, from the paths in the database after a move, and hands it to ffmpeg.
+The CI suite verifies concat playback directly in `tests/e2e/checkdb.py`, which builds the same concat playlist Frigate builds from the database paths after a move and hands it to ffmpeg.
 
 </details>
 
@@ -414,8 +413,8 @@ Set both preview roots or neither. Ordinary root variables support spaces; the p
 
 1. `stat` the file the row points at. Gone already? Report it and skip. Nothing is ever deleted because the file is missing.
 2. Copy to `<destination>.frigate-tier.part`, `fsync`, then read the written file back off the disk and compare its size and sha256 against the source. A mismatch removes the part file and leaves the source alone.
-3. `os.replace` the part file into place, `fsync` the directory.
-4. `UPDATE ... SET path = ? WHERE id = ? AND path = ?` inside `db.atomic()`. A unique-constraint collision aborts that one segment, logs it, and moves on to the next. Once an update has been attempted, keep the verified copy even if commit success is uncertain. Retrying can reuse it.
+3. `os.Rename` the part file into place, `fsync` the directory.
+4. `UPDATE ... SET path = ? WHERE id = ? AND path = ?` inside a SQLite transaction. A unique-constraint collision aborts that one segment, logs it, and moves on to the next. Once an update has been attempted, keep the verified copy even if commit success is uncertain. Retrying can reuse it.
 5. Only then unlink the source.
 6. After the run, prune source directories that are now empty, walking up but never past `--hot`.
 
@@ -453,14 +452,14 @@ Exports, snapshots, event thumbnails, S3 or any cloud target, a web UI, changes 
 <summary><strong>Development and end-to-end tests</strong></summary>
 
 ```bash
-pip install -e ".[dev]"
-pytest
-ruff check frigate_tier tests
+go test ./...
+go vet ./...
+go build -o frigate-tier ./cmd/frigate-tier
 ```
 
-The integration suite uses real media. `frigate_tier/fixture.py` renders real mp4 segments with `ffmpeg -f lavfi -i testsrc2`, laid out as `YYYY-MM-DD/HH/<camera>/MM.SS.mp4`, plus preview clips, then writes a SQLite database with the mirrored models pointing at them. Every segment gets its own hue and marker box, so a mixed-up file shows up as a changed sha256. The tests move real files and read the real database back with plain `sqlite3`. ffmpeg has to be on PATH or the media tests skip. Focused fault-injection tests cover interruptions, permissions, symlinks and writer exclusion; POSIX runner tests exercise argument handling with a recording CLI stub.
+The end-to-end suite uses real media. `tests/e2e/fixture.py` renders real mp4 segments with `ffmpeg -f lavfi -i testsrc2`, laid out as `YYYY-MM-DD/HH/<camera>/MM.SS.mp4`, plus preview clips, then writes a SQLite database using only the Python standard library `sqlite3` module. Every segment gets its own hue and marker box, so a mixed-up file shows up as a changed sha256. Unit and integration tests run under `go test ./...` covering safety refusals, policy pinning and Frigate 0.13 fallback, read-only SQLite URI handling, writer locking, hardlink/symlink guards, sync-report asymmetry, and the POSIX container entrypoint runner.
 
-CI runs the suite on Python 3.11, 3.12 and 3.13, against both peewee 3.17 (Frigate's own pin) and the current release.
+CI builds static binaries for `linux/amd64`, `linux/arm64`, and `windows/amd64`, builds the Alpine runtime image, and runs both Linux e2e jobs.
 
 ### The end to end run
 
@@ -478,7 +477,7 @@ docker run --rm -v "$PWD:/src" -v /tmp/ft-e2e:/work frigate-tier:e2e sh /src/tes
 
 ```
 === 3. state right after the kill ===
-recordings   hot=107   cold=13
+recordings   hot=106   cold=14
 part files left   : 1
 === 4. no row points at a missing file, and no segment was lost ===
 driveway: 60 clips concat to 600.00s (sum of parts 600.00s) ok
@@ -486,14 +485,14 @@ front_door: 60 clips concat to 600.00s (sum of parts 600.00s) ok
 126 segments before, 126 after, 0 problems
 decoded 126 segments, 0 corrupt
 === 5. resume, and finish the job ===
-moved 67 segments, 154.8 MB, 0 failures, 67 rows updated
+moved 66 segments, 144.3 MB, 0 failures, 66 rows updated
 checked 80 rows under /media/archive/recordings, 0 problems
 ```
 
 To poke at it by hand:
 
 ```bash
-python -m frigate_tier.fixture /tmp/frigate-demo --profile realistic
+python tests/e2e/fixture.py /tmp/frigate-demo --profile realistic
 frigate-tier plan --db /tmp/frigate-demo/config/frigate.db \
     --hot /tmp/frigate-demo/media/frigate/recordings \
     --cold /tmp/frigate-demo/mnt/nas/frigate/recordings \

@@ -8,45 +8,30 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      # report every combination, so one failure does not hide the others
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12", "3.13"]
-        peewee: ["peewee==3.17.*", "peewee"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Install
+          go-version-file: go.mod
+      - name: Format check
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pip install "${{ matrix.peewee }}"
-      - name: Lint
-        run: ruff check frigate_tier tests
-
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
       - name: Test
-        run: pytest -q
-
-  package:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install build
-      - run: python -m build
-      - name: Install the wheel into a clean environment and run it
+        run: go test ./...
+      - name: Cross-compile static binaries
         run: |
-          python -m venv /tmp/clean
-          /tmp/clean/bin/pip install dist/*.whl
-          /tmp/clean/bin/frigate-tier --version
-          /tmp/clean/bin/frigate-tier plan --help
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier-linux-amd64 ./cmd/frigate-tier
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier-linux-arm64 ./cmd/frigate-tier
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier.exe ./cmd/frigate-tier
+          ls -lh dist
 
   image:
     runs-on: ubuntu-latest
@@ -54,6 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t frigate-tier:ci .
       - run: docker run --rm frigate-tier:ci --version
+      - run: docker image inspect frigate-tier:ci --format '{{.Size}}'
 
   e2e:
     runs-on: ubuntu-latest

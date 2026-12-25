@@ -1,13 +1,23 @@
-# The e2e harness: the shipped image plus the tools that check its work.
+# The e2e harness: the compiled Go binary plus ffmpeg/python tools that check its work.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/frigate-tier ./cmd/frigate-tier
+
 FROM python:3.11-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg procps \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /src
-COPY pyproject.toml README.md LICENSE ./
-COPY frigate_tier ./frigate_tier
-RUN pip install --no-cache-dir .
+COPY --from=build /out/frigate-tier /usr/local/bin/frigate-tier
 
 WORKDIR /work

@@ -14,4 +14,7 @@ htmlcov/
 *.db
 *.db-wal
 *.db-shm
+*.frigate-tier.lock
+/frigate-tier
+/frigate-tier.exe
 .DS_Store

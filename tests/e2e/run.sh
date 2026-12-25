@@ -33,7 +33,7 @@ rm -rf "$DEMO" "$STATE"
 mkdir -p "$STATE"
 
 step "1. generate a realistic tree"
-python -m frigate_tier.fixture "$DEMO" \
+python "$SRC/tests/e2e/fixture.py" "$DEMO" \
     --profile realistic \
     --cameras $CAMERAS \
     --day-offsets $DAY_OFFSETS \

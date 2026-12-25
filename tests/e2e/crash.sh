@@ -24,7 +24,7 @@ rm -rf "$DEMO" "$STATE"
 mkdir -p "$STATE"
 
 step "1. build a tree and fingerprint it"
-python -m frigate_tier.fixture "$DEMO" --profile realistic \
+python "$SRC/tests/e2e/fixture.py" "$DEMO" --profile realistic \
     --cameras driveway front_door --day-offsets 9 8 0 --per-day 20 >/dev/null
 $CHECK snapshot "$HOT" "$PHOT" > "$STATE/before.json"
 echo "$(find "$HOT" -name '*.mp4' | wc -l) segments on the hot tier"
