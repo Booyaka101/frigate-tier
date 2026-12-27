@@ -1,17 +1,18 @@
 package syncscan
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/Booyaka101/frigate-tier/internal/db"
 	"github.com/Booyaka101/frigate-tier/internal/mover"
+	"github.com/Booyaka101/frigate-tier/internal/report"
 	"github.com/Booyaka101/frigate-tier/internal/safety"
 )
 
@@ -67,14 +68,6 @@ type Payload struct {
 	WouldAbort    bool     `json:"would_abort"`
 }
 
-func roundTo(val float64, prec int) float64 {
-	out, err := strconv.ParseFloat(strconv.FormatFloat(val, 'f', prec, 64), 64)
-	if err != nil {
-		return val
-	}
-	return out
-}
-
 // ToPayload converts a SyncScan into its JSON payload.
 func (s *SyncScan) ToPayload() Payload {
 	return Payload{
@@ -85,8 +78,8 @@ func (s *SyncScan) ToPayload() Payload {
 		OrphanRows:    s.OrphanRows,
 		OrphanFiles:   s.OrphanFiles,
 		StalePartials: s.Partials,
-		RowRatio:      roundTo(s.RowRatio(), 4),
-		FileRatio:     roundTo(s.FileRatio(), 4),
+		RowRatio:      report.RoundDecimals(s.RowRatio(), 4),
+		FileRatio:     report.RoundDecimals(s.FileRatio(), 4),
 		WouldDelete:   s.WouldDelete(),
 		WouldAbort:    s.WouldAbort(),
 	}
@@ -184,7 +177,11 @@ func Scan(database *db.DB, media, root string, pathMap safety.PathMap) (*SyncSca
 		}
 		sort.Strings(dbPaths)
 		for _, dbPath := range dbPaths {
-			if _, err := os.Stat(pathMap.FromDB(dbPath)); err != nil {
+			local := pathMap.FromDB(dbPath)
+			if _, err := os.Stat(local); err != nil {
+				if errors.Is(err, os.ErrPermission) {
+					return nil, fmt.Errorf("cannot inspect %s: %w", local, err)
+				}
 				result.OrphanRows = append(result.OrphanRows, dbPath)
 			}
 		}

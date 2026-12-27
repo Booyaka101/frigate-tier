@@ -13,10 +13,10 @@
     <img alt="Install / Quickstart" src=".github/assets/btn-1-dark.svg" height="34">
   </picture></a>
   &nbsp;
-  <a href="https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.0"><picture>
+  <a href="https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.1"><picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg">
-    <img alt="Release v2.0.0" src=".github/assets/btn-2-dark.svg" height="34">
+    <img alt="Release v2.0.1" src=".github/assets/btn-2-dark.svg" height="34">
   </picture></a>
   &nbsp;
   <a href="#docker"><picture>
@@ -92,7 +92,7 @@ frigate-tier is that job done properly: one command, per-segment verification, a
 
 ## Quick Start
 
-Download a static binary from the [latest release](https://github.com/Booyaka101/frigate-tier/releases/latest) (`frigate-tier-linux-amd64`, `frigate-tier-linux-arm64`, or `frigate-tier.exe`), use the Docker image below, or build from source:
+Download a static binary from the [latest release](https://github.com/Booyaka101/frigate-tier/releases/latest) (`frigate-tier-linux-amd64`, `frigate-tier-linux-arm64`, `frigate-tier-darwin-arm64`, or `frigate-tier.exe`, verified against `SHA256SUMS.txt`), use the Docker image below, or build from source:
 
 ```bash
 go install github.com/Booyaka101/frigate-tier/cmd/frigate-tier@latest
@@ -220,7 +220,7 @@ services:
       - /mnt/nas/frigate/recordings:/media/archive/recordings
 
   frigate-tier:
-    image: ghcr.io/booyaka101/frigate-tier:2.0.0
+    image: ghcr.io/booyaka101/frigate-tier:2.0.1
     restart: unless-stopped
     environment:
       FRIGATE_TIER_COLD: /mnt/archive/recordings
@@ -241,7 +241,7 @@ The same NAS directory is mounted at `/mnt/archive/recordings` for frigate-tier 
 With `FRIGATE_TIER_INTERVAL=0` the container runs one pass and exits with the worst exit code of that pass (ideal for cron or a systemd timer). `SIGTERM` stops the interval loop after the active command returns. Passing arguments to the container skips the loop and runs the CLI once:
 
 ```bash
-docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:2.0.0 --help
+docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:2.0.1 --help
 ```
 
 <picture>
@@ -268,7 +268,7 @@ front_door: 100 clips concat to 1000.00s (sum of parts 1000.00s) ok
 side_gate:  100 clips concat to 1000.00s (sum of parts 1000.00s) ok
 ```
 
-CI runs `gofmt`, `go vet`, `go test ./...`, cross-compiles static binaries for `linux/amd64`, `linux/arm64`, and `windows/amd64`, builds the Alpine Docker image (6.95 MB), and runs the full Linux e2e + `SIGKILL` crash-recovery jobs.
+CI runs `gofmt`, `go vet`, `go test ./...`, cross-compiles static binaries for `linux/amd64`, `linux/arm64`, `darwin/arm64`, and `windows/amd64`, builds the Alpine Docker image (6.95 MB), and runs the full Linux e2e + `SIGKILL` crash-recovery jobs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
@@ -459,7 +459,7 @@ go build -o frigate-tier ./cmd/frigate-tier
 
 The end-to-end suite uses real media. `tests/e2e/fixture.py` renders real mp4 segments with `ffmpeg -f lavfi -i testsrc2`, laid out as `YYYY-MM-DD/HH/<camera>/MM.SS.mp4`, plus preview clips, then writes a SQLite database using only the Python standard library `sqlite3` module. Every segment gets its own hue and marker box, so a mixed-up file shows up as a changed sha256. Unit and integration tests run under `go test ./...` covering safety refusals, policy pinning and Frigate 0.13 fallback, read-only SQLite URI handling, writer locking, hardlink/symlink guards, sync-report asymmetry, and the POSIX container entrypoint runner.
 
-CI builds static binaries for `linux/amd64`, `linux/arm64`, and `windows/amd64`, builds the Alpine runtime image, and runs both Linux e2e jobs.
+CI builds static binaries for `linux/amd64`, `linux/arm64`, `darwin/arm64`, and `windows/amd64`, builds the Alpine runtime image, and runs both Linux e2e jobs.
 
 ### The end to end run
 

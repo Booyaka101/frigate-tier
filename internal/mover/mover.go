@@ -91,14 +91,18 @@ type RelocationReport struct {
 	OrphanedSources []string
 }
 
-func (r *RelocationReport) countStatus(status string) int {
+func (r *RelocationReport) countMatching(keep func(SegmentResult) bool) int {
 	n := 0
 	for _, res := range r.Results {
-		if res.Status == status {
+		if keep(res) {
 			n++
 		}
 	}
 	return n
+}
+
+func (r *RelocationReport) countStatus(status string) int {
+	return r.countMatching(func(res SegmentResult) bool { return res.Status == status })
 }
 
 // Moved counts segments relocated successfully.
@@ -108,13 +112,7 @@ func (r *RelocationReport) Moved() int {
 
 // Failures counts failed segments plus sources that could not be unlinked after commit.
 func (r *RelocationReport) Failures() int {
-	n := len(r.OrphanedSources)
-	for _, res := range r.Results {
-		if res.Failed() {
-			n++
-		}
-	}
-	return n
+	return len(r.OrphanedSources) + r.countMatching(SegmentResult.Failed)
 }
 
 // Missing counts rows whose source file was already absent.
@@ -436,6 +434,7 @@ func relocateOne(
 		}, nil
 	}
 
+	copiedSize := cand.Size
 	if destInfo, err := lstatIfPresent(dest); err != nil {
 		return SegmentResult{
 			Candidate:   cand,
@@ -561,6 +560,7 @@ func relocateOne(
 		}
 		createdPart = false
 		copiedHere = true
+		copiedSize = srcFP.size
 		platform.FsyncDir(filepath.Dir(dest))
 	}
 
@@ -581,7 +581,7 @@ func relocateOne(
 	copiedHere = false
 	tx, err := database.SQL.Begin()
 	if err != nil {
-		if isBusy(err) {
+		if db.IsBusy(err) {
 			return result, db.WrapBusy(err)
 		}
 		return SegmentResult{
@@ -607,7 +607,7 @@ func relocateOne(
 				Detail:      fmt.Sprintf("another row already claims %s (%s)", newDBPath, err),
 			}, nil
 		}
-		if isBusy(err) {
+		if db.IsBusy(err) {
 			return result, db.WrapBusy(err)
 		}
 		return SegmentResult{
@@ -630,7 +630,7 @@ func relocateOne(
 		}, nil
 	}
 	if err := tx.Commit(); err != nil {
-		if isBusy(err) {
+		if db.IsBusy(err) {
 			return result, db.WrapBusy(err)
 		}
 		return SegmentResult{
@@ -652,7 +652,7 @@ func relocateOne(
 	}
 
 	report.RowsUpdated += int(updated)
-	report.BytesMoved += cand.Size
+	report.BytesMoved += copiedSize
 
 	if err := os.Remove(source); err != nil {
 		report.OrphanedSources = append(report.OrphanedSources, source)
@@ -661,19 +661,8 @@ func relocateOne(
 	return result, nil
 }
 
-func isBusy(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "locked") || strings.Contains(msg, "busy")
-}
-
 func isConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "constraint")
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "constraint")
 }
 
 func digestFile(src string, sink io.Writer, limiter *RateLimiter) (fingerprint, error) {

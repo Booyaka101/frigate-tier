@@ -24,7 +24,7 @@ import (
 )
 
 // Version matches the release tag.
-const Version = "2.0.0"
+const Version = "2.0.1"
 
 const (
 	ExitOK      = 0
@@ -737,13 +737,20 @@ func echoEmpty(stdout io.Writer, note string, asJSON, table, showPinned bool, pi
 
 func resolveSize(spec SizeSpec, root string) (uint64, error) {
 	if spec.Kind == "bytes" {
+		if math.IsNaN(spec.Value) || math.IsInf(spec.Value, 0) || spec.Value < 0 || spec.Value >= 0x1p64 {
+			return 0, fmt.Errorf("size %g exceeds supported uint64 byte range", spec.Value)
+		}
 		return uint64(spec.Value), nil
 	}
 	total, err := mover.TotalBytes(root)
 	if err != nil {
 		return 0, err
 	}
-	return uint64(float64(total) * spec.Value / 100.0), nil
+	scaled := float64(total) * spec.Value / 100.0
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) || scaled < 0 || scaled >= 0x1p64 {
+		return 0, fmt.Errorf("resolved percentage %g%% exceeds supported uint64 byte range", spec.Value)
+	}
+	return uint64(scaled), nil
 }
 
 func coldHeadroom(candidates []mover.Candidate, destRoot string, floor *SizeSpec) *safety.Finding {

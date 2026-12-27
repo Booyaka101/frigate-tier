@@ -9,6 +9,32 @@ permissions:
   contents: read
 
 jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build static release binaries
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier-linux-amd64 ./cmd/frigate-tier
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier-linux-arm64 ./cmd/frigate-tier
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier-darwin-arm64 ./cmd/frigate-tier
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/frigate-tier.exe ./cmd/frigate-tier
+          (cd dist && sha256sum frigate-tier-linux-amd64 frigate-tier-linux-arm64 frigate-tier-darwin-arm64 frigate-tier.exe > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          ls -lh dist
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+
   ghcr:
     runs-on: ubuntu-latest
     permissions:
