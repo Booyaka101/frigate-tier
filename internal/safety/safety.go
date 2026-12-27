@@ -310,26 +310,28 @@ type Audit struct {
 	Findings []Finding
 }
 
-// Errors returns only error-severity findings.
-func (a Audit) Errors() []Finding {
+func (a Audit) filterFindings(keep func(Finding) bool) []Finding {
 	var out []Finding
 	for _, f := range a.Findings {
-		if f.Severity == SeverityError {
+		if keep(f) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
+// Errors returns only error-severity findings.
+func (a Audit) Errors() []Finding {
+	return a.filterFindings(func(f Finding) bool {
+		return f.Severity == SeverityError
+	})
+}
+
 // Blocking returns error findings that remain unacknowledged when iKnow is applied.
 func (a Audit) Blocking(iKnow bool) []Finding {
-	var out []Finding
-	for _, f := range a.Errors() {
-		if !(iKnow && f.Overridable) {
-			out = append(out, f)
-		}
-	}
-	return out
+	return a.filterFindings(func(f Finding) bool {
+		return f.Severity == SeverityError && !(iKnow && f.Overridable)
+	})
 }
 
 // Enforce returns a RefusalError if any blocking finding remains.

@@ -194,3 +194,21 @@ func TestRenderWrappingAndShortSummaries(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditErrorsAndBlockingFiltering(t *testing.T) {
+	a := Audit{Findings: []Finding{
+		{Severity: SeverityWarning, Code: "warn"},
+		{Severity: SeverityError, Code: "over", Overridable: true},
+		{Severity: SeverityError, Code: "hard", Overridable: false},
+	}}
+	if len(a.Errors()) != 2 {
+		t.Fatalf("Errors() = %+v, want 2", a.Errors())
+	}
+	if len(a.Blocking(false)) != 2 {
+		t.Fatalf("Blocking(false) = %+v, want 2", a.Blocking(false))
+	}
+	b := a.Blocking(true)
+	if len(b) != 1 || b[0].Code != "hard" {
+		t.Fatalf("Blocking(true) = %+v, want [hard]", b)
+	}
+}

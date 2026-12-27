@@ -83,3 +83,14 @@ func TestWriterLockExclusion(t *testing.T) {
 	}
 	_ = second.Close()
 }
+
+func TestIsBusyAndAsEpochFiniteGuard(t *testing.T) {
+	if !IsBusy(errors.New("database is locked")) || !IsBusy(errors.New("SQLITE_BUSY")) || IsBusy(errors.New("no such table")) || IsBusy(nil) {
+		t.Fatal("IsBusy classification mismatch")
+	}
+	for _, bad := range []any{"nan", "NaN", "inf", "-inf", "+Inf"} {
+		if _, _, err := AsEpoch(bad); err == nil {
+			t.Fatalf("expected AsEpoch(%q) error", bad)
+		}
+	}
+}

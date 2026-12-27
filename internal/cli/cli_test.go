@@ -89,3 +89,15 @@ func TestCLIExitCodes(t *testing.T) {
 		t.Fatalf("unexpected json encoding: %q", buf.String())
 	}
 }
+
+func TestResolveSizeRejectsOverflow(t *testing.T) {
+	for _, bad := range []SizeSpec{
+		{Kind: "bytes", Value: 0x1p64},
+		{Kind: "bytes", Value: 1e30},
+		{Kind: "bytes", Value: -1},
+	} {
+		if _, err := resolveSize(bad, t.TempDir()); err == nil {
+			t.Fatalf("expected resolveSize(%+v) error", bad)
+		}
+	}
+}

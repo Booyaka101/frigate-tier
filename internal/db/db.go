@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,13 +33,21 @@ type DB struct {
 	ReadOnly bool
 }
 
+// IsBusy reports whether err indicates a SQLite locked or busy condition.
+func IsBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "locked") || strings.Contains(msg, "busy")
+}
+
 // WrapBusy converts SQLite locked/busy errors into the friendly ErrDatabaseBusy message.
 func WrapBusy(err error) error {
 	if err == nil {
 		return nil
 	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "locked") || strings.Contains(msg, "busy") {
+	if IsBusy(err) {
 		return fmt.Errorf(
 			"the Frigate database stayed locked for longer than busy_timeout (15s). Frigate is probably mid-write; try again, or run with a smaller --limit.: %w",
 			ErrDatabaseBusy,
@@ -211,6 +220,9 @@ func AsEpoch(value any) (float64, bool, error) {
 	}
 	switch v := value.(type) {
 	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false, fmt.Errorf("timestamp must be finite, got %v", v)
+		}
 		return v, true, nil
 	case int64:
 		return float64(v), true, nil
@@ -219,11 +231,15 @@ func AsEpoch(value any) (float64, bool, error) {
 	case []byte:
 		return AsEpoch(string(v))
 	case string:
-		if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+		trimmed := strings.TrimSpace(v)
+		if f, err := strconv.ParseFloat(trimmed, 64); err == nil {
+			if math.IsNaN(f) || math.IsInf(f, 0) {
+				return 0, false, fmt.Errorf("timestamp must be finite, got %q", v)
+			}
 			return f, true, nil
 		}
 		for _, layout := range timestampLayouts {
-			if t, err := time.Parse(layout, strings.TrimSpace(v)); err == nil {
+			if t, err := time.Parse(layout, trimmed); err == nil {
 				return float64(t.UnixNano()) / 1e9, true, nil
 			}
 		}

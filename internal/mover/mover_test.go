@@ -165,3 +165,31 @@ func TestMoveReusesIdenticalAndPrunesEmptyDirs(t *testing.T) {
 		t.Fatal("hot root itself must not be pruned")
 	}
 }
+
+func TestMoveAccountsActualCopiedBytes(t *testing.T) {
+	tt := makeMoverTree(t)
+	d, err := db.Open(tt.dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	rows, err := SelectRows(d, "recordings", tt.hot, SelectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands := Scan(rows, safety.PathMap{})
+	info, err := os.Stat(tt.src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a stale pre-copy stat size to confirm BytesMoved reflects bytes copied.
+	cands[0].Size = info.Size() - 123
+	pm, _ := safety.ParsePathMap([]string{tt.cold + "=/media/archive/recordings"})
+	report, err := Relocate(d, "recordings", cands, tt.hot, tt.cold, pm, RelocateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Moved() != 1 || report.BytesMoved != info.Size() {
+		t.Fatalf("got moved=%d bytes=%d, want bytes=%d", report.Moved(), report.BytesMoved, info.Size())
+	}
+}
