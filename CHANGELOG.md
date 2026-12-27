@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-27
+
+### Changed
+
+- Automated static release binary builds (`linux/amd64`, `linux/arm64`,
+  `darwin/arm64`, `windows/amd64`) and `SHA256SUMS.txt` publishing in
+  `.github/workflows/release.yml`, and added `darwin/arm64` cross-compilation
+  to CI.
+- Deduplicated shared internal helpers (`db.IsBusy`, `report.RoundDecimals`,
+  `Audit.filterFindings`, and `RelocationReport.countMatching`).
+
+### Fixed
+
+- Rejected non-finite (`NaN`/`Inf`) timestamp values in `db.AsEpoch`.
+- Accounted `BytesMoved` using actual bytes copied (`srcFP.size`) instead of a
+  potentially stale pre-copy stat size.
+- Rejected `float64` to `uint64` size overflows in `cli.resolveSize`.
+- Returned permission errors from `syncscan.Scan` instead of misclassifying
+  unreadable paths as missing files.
+
 ## [2.0.0] - 2026-12-26
 
 ### Changed
@@ -154,6 +174,7 @@ First release.
   rebuilds Frigate's own concat playlist from the post-move rows and runs ffmpeg over it, so
   playback across both tiers is proved rather than asserted.
 
+[2.0.1]: https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.1
 [2.0.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.0
 [1.3.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.2.0
