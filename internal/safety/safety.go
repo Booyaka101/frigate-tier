@@ -25,11 +25,11 @@ func (e *RefusalError) Error() string { return e.Message }
 
 // Finding describes one layout safety check result.
 type Finding struct {
-	Severity    string
-	Code        string
-	Summary     string
-	Detail      string
-	Overridable bool
+	Severity    string `json:"severity"`
+	Code        string `json:"code"`
+	Summary     string `json:"summary"`
+	Detail      string `json:"detail"`
+	Overridable bool   `json:"overridable"`
 }
 
 // Message returns summary and detail joined with a single space.
@@ -185,9 +185,34 @@ func IsWithin(child, parent string) bool {
 	return ok
 }
 
+func cleanDBSlash(p string) string {
+	slashed := strings.ReplaceAll(p, "\\", "/")
+	if hasLetterCaseDrive(slashed) {
+		drive := slashed[:2]
+		rest := slashed[2:]
+		if rest == "" {
+			return drive + "/"
+		}
+		return drive + path.Clean(rest)
+	}
+	return path.Clean(slashed)
+}
+
+func cleanRemotePath(raw string) string {
+	sep := sepFor(raw)
+	cleaned := cleanDBSlash(raw)
+	if cleaned == "/" {
+		return "/"
+	}
+	if sep == "\\" {
+		return strings.ReplaceAll(cleaned, "/", "\\")
+	}
+	return cleaned
+}
+
 func dbIsWithin(child, parent string) bool {
-	c := strings.ReplaceAll(child, "\\", "/")
-	p := strings.ReplaceAll(parent, "\\", "/")
+	c := cleanDBSlash(child)
+	p := cleanDBSlash(parent)
 	return c == p || strings.HasPrefix(c, AsPrefix(p))
 }
 
@@ -221,13 +246,9 @@ func ParsePathMap(specs []string) (PathMap, error) {
 				),
 			}
 		}
-		trimmedRemote := strings.TrimRight(remote, "/\\")
-		if trimmedRemote == "" {
-			trimmedRemote = "/"
-		}
 		pairs = append(pairs, PathPair{
 			Local:  filepath.Clean(local),
-			Remote: trimmedRemote,
+			Remote: cleanRemotePath(remote),
 		})
 	}
 	sort.SliceStable(pairs, func(i, j int) bool {

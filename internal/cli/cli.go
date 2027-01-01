@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,13 +25,14 @@ import (
 )
 
 // Version matches the release tag.
-const Version = "2.0.1"
+const Version = "2.1.0"
 
 const (
-	ExitOK      = 0
-	ExitFailure = 1
-	ExitUsage   = 2
-	ExitRefused = 3
+	ExitOK          = 0
+	ExitFailure     = 1
+	ExitUsage       = 2
+	ExitRefused     = 3
+	ExitInterrupted = 130
 
 	// Frigate stores round(bytes / 2**20, 2); epsilon absorbs float representation noise.
 	SizeEpsilonMB = 1e-9
@@ -182,6 +184,14 @@ func (f *nonNegFloat) Set(v string) error {
 
 // Run executes the CLI and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return RunContext(context.Background(), args, stdout, stderr)
+}
+
+// RunContext executes the CLI with cancellation propagated into relocation passes.
+func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		printRootHelp(stdout)
 		return ExitOK
@@ -193,11 +203,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "plan":
-		return runRelocation(cmd, rest, false, stdout, stderr)
+		return runRelocation(ctx, cmd, rest, false, stdout, stderr)
 	case "move":
-		return runRelocation(cmd, rest, false, stdout, stderr)
+		return runRelocation(ctx, cmd, rest, false, stdout, stderr)
 	case "restore":
-		return runRelocation(cmd, rest, true, stdout, stderr)
+		return runRelocation(ctx, cmd, rest, true, stdout, stderr)
 	case "verify":
 		return runVerify(rest, stdout, stderr)
 	case "sync-report":
@@ -238,7 +248,7 @@ func (p mediaPass) roots(restore bool) (string, string) {
 	return p.hot, p.cold
 }
 
-func runRelocation(cmd string, args []string, restore bool, stdout, stderr io.Writer) int {
+func runRelocation(ctx context.Context, cmd string, args []string, restore bool, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -320,8 +330,7 @@ func runRelocation(cmd string, args []string, restore bool, stdout, stderr io.Wr
 
 	pathMap, err := safety.ParsePathMap(prefixes)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
-		return ExitFailure
+		return emitError(stdout, stderr, asJSON, ExitFailure, err)
 	}
 	var passes []mediaPass
 	if media == "all" {
@@ -444,11 +453,7 @@ func runRelocation(cmd string, args []string, restore bool, stdout, stderr io.Wr
 			}
 		}
 		if len(blocking) > 0 {
-			for _, f := range blocking {
-				fmt.Fprintln(stderr, f.Render(true))
-			}
-			fmt.Fprintln(stderr, "nothing was moved.")
-			return ExitRefused
+			return emitRefusal(stdout, stderr, asJSON, blocking)
 		}
 	} else {
 		for _, f := range findings {
@@ -460,37 +465,43 @@ func runRelocation(cmd string, args []string, restore bool, stdout, stderr io.Wr
 	if commit {
 		if info, err := os.Stat(dbPath); err != nil || info.IsDir() {
 			if _, openErr := db.Open(dbPath, false); openErr != nil {
-				fmt.Fprintf(stderr, "error: %s\n", openErr)
-				return ExitFailure
+				return emitError(stdout, stderr, asJSON, ExitFailure, openErr)
 			}
 		}
 		var err error
 		lock, err = platform.AcquireWriterLock(dbPath)
 		if err != nil {
-			fmt.Fprintf(stderr, "error: %s\n", err)
-			return ExitFailure
+			return emitError(stdout, stderr, asJSON, ExitFailure, err)
 		}
 		defer lock.Close()
 	}
 
 	database, err := db.Open(dbPath, !commit)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
-		return ExitFailure
+		return emitError(stdout, stderr, asJSON, ExitFailure, err)
 	}
 	defer database.Close()
 
 	if !restore && pol.UsesPinning() {
 		if _, err := policy.ValidatePolicyTables(database, pol); err != nil {
-			fmt.Fprintf(stderr, "error: %s\n", err)
-			return ExitFailure
+			return emitError(stdout, stderr, asJSON, ExitFailure, err)
 		}
 	}
 
 	payloads := make([]any, 0, len(passes))
 	worst := ExitOK
+	interrupted := false
 	for _, job := range passes {
+		if commit && ctx.Err() != nil {
+			interrupted = true
+			worst = ExitInterrupted
+			if !asJSON {
+				fmt.Fprintln(stderr, "interrupted: stopped cleanly at segment boundary")
+			}
+			break
+		}
 		code, payload, err := runOnePass(database, job, pathMap, passParams{
+			ctx:           ctx,
 			before:        before,
 			now:           now,
 			pol:           pol,
@@ -507,24 +518,35 @@ func runRelocation(cmd string, args []string, restore bool, stdout, stderr io.Wr
 			labelled:      len(passes) > 1,
 		}, stdout, stderr)
 		if err != nil {
-			fmt.Fprintf(stderr, "error: %s\n", err)
-			return ExitFailure
+			return emitError(stdout, stderr, asJSON, ExitFailure, err)
 		}
 		payloads = append(payloads, payload)
 		if code > worst {
 			worst = code
 		}
+		if code == ExitInterrupted {
+			interrupted = true
+			break
+		}
 	}
 
 	if asJSON {
 		var doc any
-		if len(payloads) == 1 {
-			doc = payloads[0]
+		if len(passes) == 1 {
+			if len(payloads) == 1 {
+				doc = payloads[0]
+			} else {
+				doc = struct {
+					Interrupted bool `json:"interrupted"`
+					ExitCode    int  `json:"exit_code"`
+				}{Interrupted: true, ExitCode: ExitInterrupted}
+			}
 		} else {
 			doc = struct {
-				Media  string `json:"media"`
-				Passes []any  `json:"passes"`
-			}{Media: "all", Passes: payloads}
+				Media       string `json:"media"`
+				Interrupted bool   `json:"interrupted,omitempty"`
+				Passes      []any  `json:"passes"`
+			}{Media: "all", Interrupted: interrupted, Passes: payloads}
 		}
 		writeJSON(stdout, doc)
 	}
@@ -532,6 +554,7 @@ func runRelocation(cmd string, args []string, restore bool, stdout, stderr io.Wr
 }
 
 type passParams struct {
+	ctx           context.Context
 	before        *float64
 	now           float64
 	pol           policy.TierPolicy
@@ -579,7 +602,10 @@ func runOnePass(database *db.DB, job mediaPass, pathMap safety.PathMap, p passPa
 		}
 		rows = filtered
 	}
-	candidates := mover.Scan(rows, pathMap)
+	candidates, err := mover.Scan(rows, pathMap)
+	if err != nil {
+		return ExitFailure, nil, err
+	}
 
 	var pinned *policy.PinnedSummary
 	if !p.restore && p.pol.UsesPinning() {
@@ -635,7 +661,7 @@ func runOnePass(database *db.DB, job mediaPass, pathMap safety.PathMap, p passPa
 			if p.restore {
 				flagName = "--cold"
 			}
-			note, err = noRowsHint(database, job.media, dbRoot, pathMap, flagName, pathMap.ToDB(destRoot))
+			note, err = noRowsHint(database, []string{job.media}, dbRoot, pathMap, flagName, pathMap.ToDB(destRoot))
 			if err != nil {
 				return ExitFailure, nil, err
 			}
@@ -679,30 +705,41 @@ func runOnePass(database *db.DB, job mediaPass, pathMap safety.PathMap, p passPa
 	if note := report.MissingNote(candidates); note != "" && !p.asJSON {
 		fmt.Fprintln(stderr, note)
 	}
-	swept := mover.SweepStaleParts(mover.DestinationDirs(candidates, sourceRoot, destRoot), time.Hour)
-	if len(swept) > 0 && !p.asJSON {
-		fmt.Fprintf(stdout, "removed %d stale .part files from an earlier run\n", len(swept))
-	}
-
-	var onProgress func(int, int)
-	if !p.asJSON {
-		onProgress = func(done, total int) {
-			fmt.Fprintf(stdout, "  %d/%d segments\n", done, total)
-		}
-	}
-	relReport, err := mover.Relocate(database, job.media, candidates, sourceRoot, destRoot, pathMap, mover.RelocateOptions{
-		OnProgress:    onProgress,
-		ProgressEvery: p.progressEvery,
-		Limiter:       p.limiter,
-	})
-	if err != nil {
-		return ExitFailure, nil, err
-	}
-
 	var pForJSON *policy.PinnedSummary
 	if !p.restore {
 		pForJSON = pinned
 	}
+	var swept []string
+	var relReport *mover.RelocationReport
+	if p.ctx.Err() != nil {
+		relReport = &mover.RelocationReport{
+			PrunedDirs:      []string{},
+			OrphanedSources: []string{},
+			Interrupted:     true,
+		}
+	} else {
+		swept = mover.SweepStaleParts(mover.DestinationDirs(candidates, sourceRoot, destRoot), time.Hour)
+		if len(swept) > 0 && !p.asJSON {
+			fmt.Fprintf(stdout, "removed %d stale .part files from an earlier run\n", len(swept))
+		}
+
+		var onProgress func(int, int)
+		if !p.asJSON {
+			onProgress = func(done, total int) {
+				fmt.Fprintf(stdout, "  %d/%d segments\n", done, total)
+			}
+		}
+		relReport, err = mover.Relocate(database, job.media, candidates, sourceRoot, destRoot, pathMap, mover.RelocateOptions{
+			Context:       p.ctx,
+			OnProgress:    onProgress,
+			ProgressEvery: p.progressEvery,
+			Limiter:       p.limiter,
+		})
+		if err != nil {
+			return ExitFailure, nil, err
+		}
+	}
+
 	payload := report.MovePayload(relReport, direction, job.media, swept, pForJSON)
 	if !p.asJSON {
 		for _, line := range report.FailureLines(relReport, 20) {
@@ -712,9 +749,15 @@ func runOnePass(database *db.DB, job mediaPass, pathMap safety.PathMap, p passPa
 			fmt.Fprintf(stdout, "pruned %d empty directories\n", len(relReport.PrunedDirs))
 		}
 		fmt.Fprintln(stdout, report.MoveSummary(relReport))
+		if relReport.Interrupted {
+			fmt.Fprintln(stderr, "interrupted: stopped cleanly at segment boundary")
+		}
 		if showPinned {
 			fmt.Fprintln(stdout, report.PinnedSummaryLine(pinned))
 		}
+	}
+	if relReport.Interrupted {
+		return ExitInterrupted, payload, nil
 	}
 	if relReport.Failures() > 0 {
 		return ExitFailure, payload, nil
@@ -802,27 +845,31 @@ func coldHeadroom(candidates []mover.Candidate, destRoot string, floor *SizeSpec
 	}
 }
 
-func noRowsHint(database *db.DB, table, dbRoot string, pathMap safety.PathMap, flagName, destination string) (string, error) {
+func noRowsHint(database *db.DB, tables []string, dbRoot string, pathMap safety.PathMap, flagName, destination string) (string, error) {
 	hint := fmt.Sprintf("no rows under %s", dbRoot)
 	if destination != "" {
-		existing, err := mover.SelectRows(database, table, destination, mover.SelectOptions{Limit: 1, HasLimit: true})
+		for _, table := range tables {
+			existing, err := mover.SelectRows(database, table, destination, mover.SelectOptions{Limit: 1, HasLimit: true})
+			if err != nil {
+				return "", err
+			}
+			if len(existing) > 0 {
+				return fmt.Sprintf("%s; the rows already sit under %s, nothing to do", hint, destination), nil
+			}
+		}
+	}
+	for _, table := range tables {
+		sample, err := database.SamplePath(table)
 		if err != nil {
 			return "", err
 		}
-		if len(existing) > 0 {
-			return fmt.Sprintf("%s; the rows already sit under %s, nothing to do", hint, destination), nil
+		if sample != "" {
+			fix := fmt.Sprintf("check %s, or add --db-path-prefix", flagName)
+			if !pathMap.Empty() {
+				fix = "check the LOCAL side of --db-path-prefix"
+			}
+			return fmt.Sprintf("%s. The database stores paths like %s, so %s.", hint, sample, fix), nil
 		}
-	}
-	sample, err := database.SamplePath(table)
-	if err != nil {
-		return "", err
-	}
-	if sample != "" {
-		fix := fmt.Sprintf("check %s, or add --db-path-prefix", flagName)
-		if !pathMap.Empty() {
-			fix = "check the LOCAL side of --db-path-prefix"
-		}
-		hint += fmt.Sprintf(". The database stores paths like %s, so %s.", sample, fix)
 	}
 	return hint, nil
 }
@@ -865,13 +912,11 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 
 	pathMap, err := safety.ParsePathMap(prefixes)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
-		return ExitFailure
+		return emitError(stdout, stderr, asJSON, ExitFailure, err)
 	}
 	database, err := db.Open(dbPath, true)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
-		return ExitFailure
+		return emitError(stdout, stderr, asJSON, ExitFailure, err)
 	}
 	defer database.Close()
 
@@ -888,17 +933,14 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 			HasLimit: limit.set,
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "error: %s\n", err)
-			return ExitFailure
+			return emitError(stdout, stderr, asJSON, ExitFailure, err)
 		}
 		for _, row := range rows {
 			checked++
 			local := pathMap.FromDB(row.Path)
 			info, err := os.Stat(local)
 			if err != nil {
-				problems = append(problems, report.VerifyProblem{
-					DBPath: row.Path, LocalPath: local, Kind: "missing", Detail: fmt.Sprintf("no file at %s", local),
-				})
+				problems = append(problems, verifyStatProblem(row.Path, local, err))
 				continue
 			}
 			if !info.Mode().IsRegular() {
@@ -922,10 +964,9 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if checked == 0 {
-		hint, err = noRowsHint(database, "recordings", dbRoot, pathMap, "--cold", "")
+		hint, err = noRowsHint(database, db.RequiredMediaTables, dbRoot, pathMap, "--cold", "")
 		if err != nil {
-			fmt.Fprintf(stderr, "error: %s\n", err)
-			return ExitFailure
+			return emitError(stdout, stderr, asJSON, ExitFailure, err)
 		}
 	}
 
@@ -987,13 +1028,11 @@ func runSyncReport(args []string, stdout, stderr io.Writer) int {
 
 	pathMap, err := safety.ParsePathMap(prefixes)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
-		return ExitFailure
+		return emitError(stdout, stderr, asJSON, ExitFailure, err)
 	}
 	database, err := db.Open(dbPath, true)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
-		return ExitFailure
+		return emitError(stdout, stderr, asJSON, ExitFailure, err)
 	}
 	defer database.Close()
 
@@ -1005,8 +1044,7 @@ func runSyncReport(args []string, stdout, stderr io.Writer) int {
 	for _, r := range roots {
 		s, err := syncscan.Scan(database, r.media, r.root, pathMap)
 		if err != nil {
-			fmt.Fprintf(stderr, "error: %s\n", err)
-			return ExitFailure
+			return emitError(stdout, stderr, asJSON, ExitFailure, err)
 		}
 		scans = append(scans, s)
 	}
@@ -1033,6 +1071,49 @@ func runSyncReport(args []string, stdout, stderr io.Writer) int {
 		return ExitFailure
 	}
 	return ExitOK
+}
+
+func verifyStatProblem(dbPath, local string, err error) report.VerifyProblem {
+	if errors.Is(err, os.ErrPermission) {
+		return report.VerifyProblem{
+			DBPath:    dbPath,
+			LocalPath: local,
+			Kind:      "permission-denied",
+			Detail:    fmt.Sprintf("cannot inspect %s: %s", local, err),
+		}
+	}
+	return report.VerifyProblem{
+		DBPath:    dbPath,
+		LocalPath: local,
+		Kind:      "missing",
+		Detail:    fmt.Sprintf("no file at %s", local),
+	}
+}
+
+func emitError(stdout, stderr io.Writer, asJSON bool, code int, err error) int {
+	fmt.Fprintf(stderr, "error: %s\n", err)
+	if asJSON {
+		writeJSON(stdout, struct {
+			Error    string `json:"error"`
+			ExitCode int    `json:"exit_code"`
+		}{Error: err.Error(), ExitCode: code})
+	}
+	return code
+}
+
+func emitRefusal(stdout, stderr io.Writer, asJSON bool, findings []safety.Finding) int {
+	for _, f := range findings {
+		fmt.Fprintln(stderr, f.Render(true))
+	}
+	fmt.Fprintln(stderr, "nothing was moved.")
+	if asJSON {
+		writeJSON(stdout, struct {
+			Refused  bool             `json:"refused"`
+			ExitCode int              `json:"exit_code"`
+			Findings []safety.Finding `json:"findings"`
+		}{Refused: true, ExitCode: ExitRefused, Findings: findings})
+	}
+	return ExitRefused
 }
 
 func writeJSON(w io.Writer, value any) {

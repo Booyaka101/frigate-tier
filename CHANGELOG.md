@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2027-01-01
+
+### Added
+
+- Graceful `SIGINT`/`SIGTERM` handling via `signal.NotifyContext` in
+  `cmd/frigate-tier/main.go` and a new `cli.RunContext` entrypoint (keeping
+  `cli.Run` for compatibility). `mover.Relocate` stops at the next segment
+  boundary after finishing any active segment, releases the writer lock, marks
+  `interrupted: true` in JSON output (and `(interrupted)` in summary output),
+  and exits `130`.
+
+### Fixed
+
+- Terminated the idle background `sleep` PID immediately on `SIGTERM`/`SIGINT`
+  in `docker-entrypoint.sh` instead of hanging until `SIGKILL`, and skipped
+  launching `verify` or `sync-report` after shutdown begins.
+- Preserved the highest-severity exit code across `move`, `verify`, and
+  `sync-report` passes in `docker-entrypoint.sh` (e.g., refusal `3` beats
+  failure `1`) instead of overwriting `status` with the latest exit code.
+- Propagated `os.ErrPermission` in `mover.Scan` instead of misclassifying
+  unreadable files as missing (matching `syncscan.Scan`), and classified
+  `os.ErrPermission` as `permission-denied` in `verify`.
+- Canonicalized remote `--db-path-prefix` paths with `path.Clean` in
+  `safety.ParsePathMap` and `dbIsWithin` (preserving Windows drive roots and
+  backslash style) so `..` segments cannot bypass `db-cold-under-db-hot` or
+  duplicate-prefix detection.
+- Emitted structured JSON on stdout (`refused`, `exit_code`, and `findings` or
+  `error`) when `--json` is set on safety refusals and fatal errors across
+  `move`, `restore`, `verify`, and `sync-report`, leaving non-`--json` stderr
+  output unchanged.
+- Checked both `recordings` and `previews` when building `verify`'s
+  empty-result hint.
+
 ## [2.0.1] - 2026-12-27
 
 ### Changed
@@ -174,6 +207,7 @@ First release.
   rebuilds Frigate's own concat playlist from the post-move rows and runs ffmpeg over it, so
   playback across both tiers is proved rather than asserted.
 
+[2.1.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v2.1.0
 [2.0.1]: https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.1
 [2.0.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.0
 [1.3.0]: https://github.com/Booyaka101/frigate-tier/releases/tag/v1.3.0

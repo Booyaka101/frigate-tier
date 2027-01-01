@@ -212,3 +212,71 @@ func TestAuditErrorsAndBlockingFiltering(t *testing.T) {
 		t.Fatalf("Blocking(true) = %+v, want [hard]", b)
 	}
 }
+
+func TestRemotePathCanonicalizationAndDotDotBypass(t *testing.T) {
+	hot := "/media/frigate/recordings"
+	pmBypass, err := ParsePathMap([]string{"/mnt/nas/recordings=/media/frigate/archive/../recordings/cold"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pmBypass.Pairs[0].Remote != "/media/frigate/recordings/cold" {
+		t.Fatalf("Remote = %q, want canonical path", pmBypass.Pairs[0].Remote)
+	}
+	if got := findingCodes(hot, "/mnt/nas/recordings", pmBypass, "recordings"); !slices.Equal(got, []string{"db-cold-under-db-hot"}) {
+		t.Fatalf("expected db-cold-under-db-hot, got %v", got)
+	}
+
+	pmSibling, err := ParsePathMap([]string{"/mnt/nas/recordings=/media/frigate/recordings/../archive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pmSibling.Pairs[0].Remote != "/media/frigate/archive" {
+		t.Fatalf("Remote = %q, want /media/frigate/archive", pmSibling.Pairs[0].Remote)
+	}
+	if got := pmSibling.ToDB("/mnt/nas/recordings/clip.mp4"); got != "/media/frigate/archive/clip.mp4" {
+		t.Fatalf("ToDB = %q", got)
+	}
+
+	// Ambiguous mapping check must also compare canonicalized remote paths.
+	if _, err := ParsePathMap([]string{"/mnt/a=/media/archive", "/mnt/b=/media/archive/sub/.."}); err == nil {
+		t.Fatal("expected ambiguous error for canonicalized duplicate remote paths")
+	}
+
+	// Root and Windows drive canonicalization edge cases.
+	pmRoot, err := ParsePathMap([]string{"/mnt/root=/a/.."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pmRoot.Pairs[0].Remote != "/" {
+		t.Fatalf("root Remote = %q, want /", pmRoot.Pairs[0].Remote)
+	}
+	pmWin, err := ParsePathMap([]string{`D:\cold=C:\frigate\archive\..\recordings\cold`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pmWin.Pairs[0].Remote != `C:\frigate\recordings\cold` {
+		t.Fatalf("windows Remote = %q", pmWin.Pairs[0].Remote)
+	}
+	pmWinRoot, err := ParsePathMap([]string{`D:\cold=C:\a\..\..`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pmWinRoot.Pairs[0].Remote != `C:\` {
+		t.Fatalf("windows root Remote = %q, want C:\\", pmWinRoot.Pairs[0].Remote)
+	}
+	if !dbIsWithin("/media/frigate/archive/../recordings/cold", "/media/frigate/recordings") {
+		t.Fatal("expected dbIsWithin to catch .. traversal into hot root")
+	}
+	if !dbIsWithin("/media/frigate/recordings/cold", "/media/frigate/archive/../recordings") {
+		t.Fatal("expected dbIsWithin to canonicalize parent")
+	}
+	if !dbIsWithin(`C:\frigate\archive\..\recordings\cold`, `C:\frigate\recordings`) {
+		t.Fatal("expected dbIsWithin to catch Windows drive .. traversal")
+	}
+	if !dbIsWithin(`C:\frigate\recordings`, `C:\`) {
+		t.Fatal("expected dbIsWithin to treat drive root as parent")
+	}
+	if dbIsWithin("/media/frigate/recordings/../archive", "/media/frigate/recordings") {
+		t.Fatal("sibling resolved from .. should not be treated as under hot root")
+	}
+}

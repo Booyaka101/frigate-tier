@@ -50,11 +50,14 @@ ACK=""
 
 running=1
 status=0
-trap 'running=0' TERM INT
+sleep_pid=""
+trap 'running=0; if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; fi' TERM INT
 
 report() {
     echo "frigate-tier $2 exited $1" >&2
-    status="$1"
+    if [ "$1" -gt "$status" ]; then
+        status="$1"
+    fi
 }
 
 pass() {
@@ -96,16 +99,16 @@ pass() {
     # shellcheck disable=SC2086
     invoke "$@" $COMMIT $ACK $EXTRA || report $? "move"
 
-    if [ "${FRIGATE_TIER_VERIFY:-0}" = "1" ]; then
+    if [ "$running" = "1" ] && [ "${FRIGATE_TIER_VERIFY:-0}" = "1" ]; then
         invoke verify --db "$DB" --cold "$COLD" \
             || report $? "verify (recordings)"
-        if [ -n "$PREVIEW_COLD" ]; then
+        if [ "$running" = "1" ] && [ -n "$PREVIEW_COLD" ]; then
             invoke verify --db "$DB" --cold "$PREVIEW_COLD" \
                 || report $? "verify (previews)"
         fi
     fi
 
-    if [ "${FRIGATE_TIER_SYNC_REPORT:-0}" = "1" ]; then
+    if [ "$running" = "1" ] && [ "${FRIGATE_TIER_SYNC_REPORT:-0}" = "1" ]; then
         set -- sync-report --db "$DB" --recordings-root "$HOT"
         if [ -n "$PREVIEW_HOT" ]; then
             set -- "$@" --previews-root "$PREVIEW_HOT"
@@ -121,8 +124,16 @@ while [ "$running" = "1" ]; do
     if [ "$INTERVAL" = "0" ]; then
         exit "$status"
     fi
+    if [ "$running" = "0" ]; then
+        break
+    fi
     status=0
     echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') sleeping ${INTERVAL}s"
     sleep "$INTERVAL" &
-    wait $! || true
+    sleep_pid=$!
+    if [ "$running" = "0" ]; then
+        kill "$sleep_pid" 2>/dev/null || true
+    fi
+    wait "$sleep_pid" 2>/dev/null || true
+    sleep_pid=""
 done
