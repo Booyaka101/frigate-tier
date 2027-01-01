@@ -1,6 +1,7 @@
 package mover
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -89,6 +90,7 @@ type RelocationReport struct {
 	BytesMoved      int64
 	PrunedDirs      []string
 	OrphanedSources []string
+	Interrupted     bool
 }
 
 func (r *RelocationReport) countMatching(keep func(SegmentResult) bool) int {
@@ -250,7 +252,8 @@ func SelectRows(database *db.DB, table, dbRoot string, opts SelectOptions) ([]Ro
 }
 
 // Scan stats each row's local path once and returns Candidates in input order.
-func Scan(rows []Row, pathMap safety.PathMap) []Candidate {
+// Permission errors are returned instead of being misclassified as missing files.
+func Scan(rows []Row, pathMap safety.PathMap) ([]Candidate, error) {
 	candidates := make([]Candidate, 0, len(rows))
 	for _, row := range rows {
 		local := pathMap.FromDB(row.Path)
@@ -270,14 +273,17 @@ func Scan(rows []Row, pathMap safety.PathMap) []Candidate {
 		if err == nil {
 			cand.Size = info.Size()
 			cand.Exists = true
+		} else if errors.Is(err, os.ErrPermission) {
+			return nil, fmt.Errorf("cannot inspect %s: %w", local, err)
 		}
 		candidates = append(candidates, cand)
 	}
-	return candidates
+	return candidates, nil
 }
 
 // RelocateOptions configures a relocation pass.
 type RelocateOptions struct {
+	Context       context.Context
 	OnProgress    func(done, total int)
 	ProgressEvery int
 	OnCopied      func(SegmentResult)
@@ -286,6 +292,7 @@ type RelocateOptions struct {
 }
 
 // Relocate moves every candidate from sourceRoot to destRoot using one SQLite transaction per segment.
+// If opts.Context is canceled, relocation stops cleanly before the next segment boundary.
 func Relocate(
 	database *db.DB,
 	table string,
@@ -294,6 +301,10 @@ func Relocate(
 	pathMap safety.PathMap,
 	opts RelocateOptions,
 ) (*RelocationReport, error) {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	report := &RelocationReport{
 		Results:         make([]SegmentResult, 0, len(candidates)),
 		PrunedDirs:      []string{},
@@ -306,6 +317,10 @@ func Relocate(
 	}
 
 	for i, cand := range candidates {
+		if ctx.Err() != nil {
+			report.Interrupted = true
+			break
+		}
 		index := i + 1
 		res, err := relocateOne(database, table, cand, sourceRoot, destRoot, pathMap, opts.OnCopied, report, opts.Limiter)
 		if err != nil {
@@ -319,7 +334,7 @@ func Relocate(
 			opts.OnProgress(index, len(candidates))
 		}
 	}
-	if opts.OnProgress != nil && len(candidates) > 0 && len(candidates)%progressEvery != 0 {
+	if !report.Interrupted && opts.OnProgress != nil && len(candidates) > 0 && len(candidates)%progressEvery != 0 {
 		opts.OnProgress(len(candidates), len(candidates))
 	}
 	if !opts.DisablePrune {

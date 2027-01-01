@@ -1,7 +1,9 @@
 package mover
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,7 +82,11 @@ func TestHardlinkedPartialNotSweptOrTruncated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := Relocate(d, "recordings", Scan(rows, safety.PathMap{}), tt.hot, tt.cold, safety.PathMap{}, RelocateOptions{})
+	cands, err := Scan(rows, safety.PathMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Relocate(d, "recordings", cands, tt.hot, tt.cold, safety.PathMap{}, RelocateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +114,11 @@ func TestShadowedMappingRefusesUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, _ := SelectRows(d, "recordings", tt.hot, SelectOptions{})
-	report, err := Relocate(d, "recordings", Scan(rows, safety.PathMap{}), tt.hot, tt.cold, pm, RelocateOptions{})
+	cands, err := Scan(rows, safety.PathMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Relocate(d, "recordings", cands, tt.hot, tt.cold, pm, RelocateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +161,11 @@ func TestMoveReusesIdenticalAndPrunesEmptyDirs(t *testing.T) {
 	defer d.Close()
 	rows, _ := SelectRows(d, "recordings", tt.hot, SelectOptions{})
 	pm, _ := safety.ParsePathMap([]string{tt.cold + "=/media/archive/recordings"})
-	report, err := Relocate(d, "recordings", Scan(rows, pm), tt.hot, tt.cold, pm, RelocateOptions{})
+	cands, err := Scan(rows, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Relocate(d, "recordings", cands, tt.hot, tt.cold, pm, RelocateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +191,10 @@ func TestMoveAccountsActualCopiedBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cands := Scan(rows, safety.PathMap{})
+	cands, err := Scan(rows, safety.PathMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	info, err := os.Stat(tt.src)
 	if err != nil {
 		t.Fatal(err)
@@ -191,5 +208,106 @@ func TestMoveAccountsActualCopiedBytes(t *testing.T) {
 	}
 	if report.Moved() != 1 || report.BytesMoved != info.Size() {
 		t.Fatalf("got moved=%d bytes=%d, want bytes=%d", report.Moved(), report.BytesMoved, info.Size())
+	}
+}
+
+func TestRelocateContextCancellationStopsBetweenSegments(t *testing.T) {
+	tt := makeMoverTree(t)
+	src2 := filepath.Join(filepath.Dir(tt.src), "13.30.mp4")
+	src3 := filepath.Join(filepath.Dir(tt.src), "13.40.mp4")
+	for _, p := range []string{src2, src3} {
+		if err := os.WriteFile(p, []byte(strings.Repeat("clip", 512)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := sql.Open("sqlite", tt.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = raw.Exec("INSERT INTO recordings VALUES ('r2', 'driveway', ?, 1700000010, 1700000020, 10.0, 0.0, 0)", src2)
+	if err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	_, err = raw.Exec("INSERT INTO recordings VALUES ('r3', 'driveway', ?, 1700000020, 1700000030, 10.0, 0.0, 0)", src3)
+	_ = raw.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := db.Open(tt.dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	rows, err := SelectRows(d, "recordings", tt.hot, SelectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm, _ := safety.ParsePathMap([]string{tt.cold + "=/media/archive/recordings"})
+	cands, err := Scan(rows, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var progressCalls [][2]int
+	rep, err := Relocate(d, "recordings", cands, tt.hot, tt.cold, pm, RelocateOptions{
+		Context:       ctx,
+		ProgressEvery: 1,
+		OnProgress: func(done, total int) {
+			progressCalls = append(progressCalls, [2]int{done, total})
+			if done == 1 {
+				cancel()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Interrupted || rep.Moved() != 1 || rep.RowsUpdated != 1 || rep.Failures() != 0 {
+		t.Fatalf("unexpected report: interrupted=%v moved=%d rows=%d failures=%d", rep.Interrupted, rep.Moved(), rep.RowsUpdated, rep.Failures())
+	}
+	if len(progressCalls) != 1 || progressCalls[0] != [2]int{1, 3} {
+		t.Fatalf("unexpected progress calls: %v", progressCalls)
+	}
+	if _, err := os.Stat(src2); err != nil {
+		t.Fatalf("second segment should remain on hot tier: %v", err)
+	}
+	if _, err := os.Stat(src3); err != nil {
+		t.Fatalf("third segment should remain on hot tier: %v", err)
+	}
+
+	// Pre-canceled context moves zero segments.
+	preCanceled, stop := context.WithCancel(context.Background())
+	stop()
+	rep2, err := Relocate(d, "recordings", cands[1:], tt.hot, tt.cold, pm, RelocateOptions{Context: preCanceled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep2.Interrupted || rep2.Moved() != 0 || rep2.RowsUpdated != 0 {
+		t.Fatalf("expected immediate stop, got %+v", rep2)
+	}
+}
+
+func TestScanPropagatesPermissionError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "seg.mp4")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Skipf("chmod unavailable: %v", err)
+	}
+	defer os.Chmod(dir, 0o755)
+	if _, err := os.Stat(file); err == nil {
+		t.Skip("filesystem ignores chmod 0000 (Windows or privileged user)")
+	}
+	_, err := Scan([]Row{{ID: "r1", Camera: "cam", Path: file}}, safety.PathMap{})
+	if err == nil || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("expected permission error, got %v", err)
 	}
 }

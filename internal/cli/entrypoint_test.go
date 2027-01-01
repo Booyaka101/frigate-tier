@@ -3,12 +3,15 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func runEntrypointStub(t *testing.T, args []string, extraEnv map[string]string) (int, string, [][]string) {
@@ -28,6 +31,12 @@ cmd="${1:-}"
 } >> "$CAPTURE"
 if [ -n "${FAIL_MOVE:-}" ] && [ "$cmd" = "move" ]; then
   exit "$FAIL_MOVE"
+fi
+if [ -n "${FAIL_VERIFY:-}" ] && [ "$cmd" = "verify" ]; then
+  exit "$FAIL_VERIFY"
+fi
+if [ -n "${FAIL_SYNC:-}" ] && [ "$cmd" = "sync-report" ]; then
+  exit "$FAIL_SYNC"
 fi
 exit 0
 `
@@ -106,9 +115,71 @@ func TestEntrypointPOSIXRunner(t *testing.T) {
 		t.Fatalf("preserve exit code: code=%d calls=%v", code, calls)
 	}
 
+	// Highest-severity exit code wins across move, verify, and sync-report.
+	code, _, calls = runEntrypointStub(t, nil, map[string]string{"FAIL_MOVE": "3", "FAIL_VERIFY": "1", "FRIGATE_TIER_VERIFY": "1"})
+	if code != 3 || len(calls) != 2 {
+		t.Fatalf("refusal must beat failure: code=%d calls=%v", code, calls)
+	}
+	code, _, calls = runEntrypointStub(t, nil, map[string]string{"FAIL_MOVE": "1", "FAIL_VERIFY": "3", "FRIGATE_TIER_VERIFY": "1"})
+	if code != 3 || len(calls) != 2 {
+		t.Fatalf("later refusal must beat earlier failure: code=%d calls=%v", code, calls)
+	}
+	code, _, calls = runEntrypointStub(t, nil, map[string]string{"FAIL_SYNC": "1", "FRIGATE_TIER_SYNC_REPORT": "1"})
+	if code != 1 || len(calls) != 2 {
+		t.Fatalf("sync-report failure must be preserved: code=%d calls=%v", code, calls)
+	}
+
 	// Explicit args bypass loop.
 	code, _, calls = runEntrypointStub(t, []string{"--help"}, map[string]string{"FRIGATE_TIER_COLD": ""})
 	if code != 0 || len(calls) != 1 || calls[0][0] != "--help" {
 		t.Fatalf("explicit args: code=%d calls=%v", code, calls)
+	}
+}
+
+func TestEntrypointSIGTERMStopsSleepPromptly(t *testing.T) {
+	binDir := t.TempDir()
+	stub := filepath.Join(binDir, "frigate-tier")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entrypoint := filepath.Join("..", "..", "docker-entrypoint.sh")
+	cmd := exec.Command("sh", entrypoint)
+	cmd.Env = append(os.Environ(),
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FRIGATE_TIER_COLD=/cold",
+		"FRIGATE_TIER_INTERVAL=60",
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "sleeping 60s") {
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatalf("entrypoint did not enter sleep; out=%q", out.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	sent := time.Now()
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		_ = cmd.Process.Kill()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expected clean exit on SIGTERM, got %v (out=%q)", err, out.String())
+		}
+		if elapsed := time.Since(sent); elapsed > 2*time.Second {
+			t.Fatalf("SIGTERM stop took too long: %s", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatalf("entrypoint hung on SIGTERM (out=%q)", out.String())
 	}
 }

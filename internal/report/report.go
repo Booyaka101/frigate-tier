@@ -160,10 +160,14 @@ func MissingNote(candidates []mover.Candidate) string {
 
 // MoveSummary formats the final one-line summary for a move or restore pass.
 func MoveSummary(r *mover.RelocationReport) string {
-	return fmt.Sprintf(
+	summary := fmt.Sprintf(
 		"moved %d segments, %s, %d failures, %d rows updated",
 		r.Moved(), HumanBytes(float64(r.BytesMoved)), r.Failures(), r.RowsUpdated,
 	)
+	if r.Interrupted {
+		summary += " (interrupted)"
+	}
+	return summary
 }
 
 // PinnedSummaryLine formats the per-reason pinned breakdown line.
@@ -328,6 +332,7 @@ type MoveJSON struct {
 	Direction       string       `json:"direction"`
 	Media           string       `json:"media"`
 	SweptPartials   []string     `json:"swept_partials"`
+	Interrupted     bool         `json:"interrupted,omitempty"`
 }
 
 // CandidatesPayload builds the JSON report for a non-empty plan or dry run.
@@ -406,6 +411,7 @@ func MovePayload(r *mover.RelocationReport, direction, media string, swept []str
 		Direction:       direction,
 		Media:           media,
 		SweptPartials:   swept,
+		Interrupted:     r.Interrupted,
 	}
 	if pinned != nil {
 		out.Pinned = BuildPinnedJSON(pinned)
