@@ -13,10 +13,10 @@
     <img alt="Install / Quickstart" src=".github/assets/btn-1-dark.svg" height="34">
   </picture></a>
   &nbsp;
-  <a href="https://github.com/Booyaka101/frigate-tier/releases/tag/v2.0.1"><picture>
+  <a href="https://github.com/Booyaka101/frigate-tier/releases/tag/v2.1.0"><picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg">
-    <img alt="Release v2.0.1" src=".github/assets/btn-2-dark.svg" height="34">
+    <img alt="Release v2.1.0" src=".github/assets/btn-2-dark.svg" height="34">
   </picture></a>
   &nbsp;
   <a href="#docker"><picture>
@@ -129,7 +129,7 @@ frigate-tier restore --db /config/frigate.db \
     --db-path-prefix /mnt/nas/frigate/recordings=/media/archive/recordings --commit
 ```
 
-Every command takes `--json` for a machine-readable report.
+Every command takes `--json` for a machine-readable report, including safety refusals and fatal errors.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
@@ -220,7 +220,7 @@ services:
       - /mnt/nas/frigate/recordings:/media/archive/recordings
 
   frigate-tier:
-    image: ghcr.io/booyaka101/frigate-tier:2.0.1
+    image: ghcr.io/booyaka101/frigate-tier:2.1.0
     restart: unless-stopped
     environment:
       FRIGATE_TIER_COLD: /mnt/archive/recordings
@@ -238,10 +238,10 @@ services:
 
 The same NAS directory is mounted at `/mnt/archive/recordings` for frigate-tier and `/media/archive/recordings` for Frigate. Mount it at the same path in both to drop the prefix and set `FRIGATE_TIER_I_KNOW=1`.
 
-With `FRIGATE_TIER_INTERVAL=0` the container runs one pass and exits with the worst exit code of that pass (ideal for cron or a systemd timer). `SIGTERM` stops the interval loop after the active command returns. Passing arguments to the container skips the loop and runs the CLI once:
+With `FRIGATE_TIER_INTERVAL=0` the container runs one pass and exits with the worst exit code of that pass (ideal for cron or a systemd timer). `SIGTERM` wakes the idle sleep immediately and lets an in-progress move stop cleanly at the next segment boundary. Passing arguments to the container skips the loop and runs the CLI once:
 
 ```bash
-docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:2.0.1 --help
+docker run --rm -v /path/to/config:/config ghcr.io/booyaka101/frigate-tier:2.1.0 --help
 ```
 
 <picture>
@@ -369,7 +369,7 @@ Every root is audited before anything moves, so a bad previews layout stops the 
 
 With `--json`, a single media type gives one report object. `--media all` gives `{"media": "all", "passes": [<recordings report>, <previews report>]}`.
 
-Exit codes: `0` success, `1` an operational failure (unreadable database, failed segments, a verify mismatch, a sync-report that found something), `2` a bad command line, `3` a safety refusal.
+Exit codes: `0` success, `1` an operational failure (unreadable database, failed segments, a verify mismatch, a sync-report that found something), `2` a bad command line, `3` a safety refusal, `130` interrupted by `SIGINT`/`SIGTERM`.
 
 </details>
 

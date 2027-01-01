@@ -2,7 +2,7 @@
   "title": "frigate-tier",
   "repo_slug": "frigate-tier",
   "category": "NVR / STORAGE TIERING",
-  "meta_right": "v2.0.1 · GO · AGPL-3.0",
+  "meta_right": "v2.1.0 · GO · AGPL-3.0",
   "tagline": "Move old Frigate NVR recording segments onto slower storage and keep them playable in Frigate.",
   "schematic": "media",
   "status": "ok",
@@ -14,7 +14,7 @@
   ],
   "buttons": [
     {"label": "INSTALL / QUICKSTART", "primary": true},
-    {"label": "RELEASE v2.0.1"},
+    {"label": "RELEASE v2.1.0"},
     {"label": "DOCKER COMPOSE"}
   ],
   "pipeline": [
